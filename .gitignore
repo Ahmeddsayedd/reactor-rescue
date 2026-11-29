@@ -1,0 +1,14 @@
+node_modules/
+dist/
+coverage/
+*.tsbuildinfo
+*.log
+.env
+.env.*
+.envrc
+*.local
+*.pem
+*.key
+*.pfx
+*.p12
+.aws/

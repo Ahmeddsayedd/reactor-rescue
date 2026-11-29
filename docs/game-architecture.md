@@ -1,6 +1,6 @@
 # Reactor Rescue game architecture
 
-Reactor Rescue uses TypeScript, React, Vite, Node.js 24, and Colyseus. One Node process owns the simulation and its in-memory rooms. Colyseus carries player intents and replicates public state. Shared TypeScript defines the wire contract. React displays server state and sends intents. Scope ends at one room's lifecycle and round rules. Accounts, persistent storage, and multi-instance coordination are outside this design.
+Reactor Rescue uses TypeScript, React, Vite, Node.js 24, and Colyseus. One Node process owns the simulation and its in-memory rooms. Colyseus carries player intents and replicates public state. The [shared multiplayer types](../shared/src/multiplayer.ts) define the wire contract. React displays server state and sends intents. Scope ends at one room's lifecycle and round rules. Accounts, persistent storage, and multi-instance coordination are outside this design.
 
 ## Room and round lifecycle
 

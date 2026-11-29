@@ -4,6 +4,8 @@ Reactor Rescue uses TypeScript, React, Vite, Node.js 24, and Colyseus. One Node 
 
 ## Room and round lifecycle
 
+The [Colyseus room schema](../server/src/room-state.ts) carries the public roster, phase, reactor readings, and server clock. Roster keys are public seat IDs. Session IDs and reconnect credentials stay outside the schema.
+
 | Phase | Server behavior |
 | --- | --- |
 | Lobby | The human host selects a capacity of two, three, or four seats and can add or remove bot seats. Removing a bot frees its seat for a human. Slots cannot be overbooked. Humans select distinct specialties and mark themselves ready. |

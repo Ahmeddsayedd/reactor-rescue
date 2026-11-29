@@ -13,6 +13,8 @@ npm run dev
 
 Open the local URL printed by Vite (normally `http://localhost:5173`). The HTTP server listens on `http://127.0.0.1:3000`. A GET request to `/health` returns HTTP 200 and `{"status":"ok"}`. Vite proxies that path to the HTTP server during development.
 
+Colyseus uses the same `http://127.0.0.1:3000` endpoint for matchmaking and WebSocket connections. The integration tests register a test-only room to verify connectivity.
+
 | Command | Purpose |
 | --- | --- |
 | `npm run dev` | Start the Vite client and watch the TypeScript HTTP server. |

@@ -42,7 +42,7 @@ Start with a GitHub issue. Check for an existing issue before creating one. Ever
 | Accepted | Only a human may move an issue from QA to Accepted. The issue must be Accepted before its PR can be merged. |
 | Done | The human or authorized project automation assigns this after merge. |
 
-Agents must never independently set **Accepted** or **Done**, approve a PR, or merge a PR. Passing checks provide validation evidence for human review. Only the four technical checks gate the agent handoff to QA. The separate Human acceptance status is proposed for branch protection and is expected to be pending, failing, or absent until human review. The human reviews the PR, moves the issue to Accepted, and refreshes the acceptance status on the current head before merging. See [activation and freshness](docs/branch-protection.md#human-acceptance-activation).
+Agents must never independently set **Accepted** or **Done**, approve a PR, or merge a PR. Passing checks provide validation evidence for human review. Only the four technical checks gate the agent handoff to QA. The ruleset also requires the separate Human acceptance commit status for merging. Expect it to be pending or failing until human review. The human reviews the PR, moves the issue to Accepted, and refreshes the acceptance status on the current head before merging. See [activation and freshness](docs/branch-protection.md#human-acceptance-activation).
 
 Start from a clean working tree and synchronize local `main` with `origin/main` using a fast-forward-only update. Branch from `main` using `type/issue-number-short-description`, for example `docs/9-agent-instructions`. Keep changes within the issue scope and review the diff before committing.
 
@@ -50,7 +50,7 @@ Use meaningful incremental Conventional Commits and push completed increments re
 
 Use `node scripts/check-commits.mjs origin/main HEAD NUMBER` before pushing, substituting the issue number. CI checks the commits reachable from the PR head and absent from its base. It requires exactly one GitHub closing issue in this repository, an exact `Closes #N` line in the PR body, and the same number in the branch and each commit body. PR description edits rerun the check.
 
-The active **Protect main** ruleset (`28340904`) targets only the default branch, currently `main`. It requires PRs, resolved review threads, and an up-to-date branch with all four technical checks passing. It blocks force pushes and deletion and has no bypass actors. The standard approval count is zero for individual development. GitHub's extra approval rule for unattributed Copilot PRs is enabled. See the [verified ruleset and inspection commands](docs/branch-protection.md).
+The active **Protect main** ruleset (`28340904`) targets only the default branch, currently `main`. It requires PRs, resolved review threads, and an up-to-date branch with the four technical checks and Human acceptance passing. It blocks force pushes and deletion and has no bypass actors. The standard approval count is zero for individual development. GitHub's extra approval rule for unattributed Copilot PRs is enabled. See the [verified ruleset and inspection commands](docs/branch-protection.md).
 
 - **Project validation** runs `npm ci`, `npm run check`, and `npm run build`.
 - **Dependency audit** runs `npm ci` and `npm audit --audit-level=high`.

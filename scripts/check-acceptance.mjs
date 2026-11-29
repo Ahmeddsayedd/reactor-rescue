@@ -72,12 +72,10 @@ function verifyProject(issue, node) {
       : `Issue #${issue.number} must have one active item in Project 1.`);
   }
   const status = items[0].fieldValueByName;
-  if (status?.field?.id !== statusFieldId || !status.optionId) {
+  if (status?.field?.id !== statusFieldId || typeof status.optionId !== 'string' || !status.optionId) {
     throw new AcceptanceError(`Could not read the configured Project 1 Status for issue #${issue.number}.`);
   }
-  if (status.optionId !== acceptedOptionId) {
-    throw new AcceptanceError(`Issue #${issue.number} is not Accepted in Project 1. Ask the human reviewer to accept it and refresh.`);
-  }
+  return status.optionId === acceptedOptionId;
 }
 
 export async function refreshAcceptance(prNumber, { github, projects, detailsUrl }) {
@@ -98,10 +96,11 @@ export async function refreshAcceptance(prNumber, { github, projects, detailsUrl
 
   await post('pending', 'Reading GitHub Project 1.');
   let issue;
+  let accepted;
   try {
     issue = resolveIssue(pr);
     const data = await projects('/graphql', { query: issueProjectQuery, variables: { id: issue.id } });
-    verifyProject(issue, data.node);
+    accepted = verifyProject(issue, data.node);
     const current = await readPR();
     if (current?.state !== 'OPEN' || current.baseRefName !== 'main' || current.headRefOid !== pr.headRefOid
         || resolveIssue(current).id !== issue.id) {
@@ -110,11 +109,13 @@ export async function refreshAcceptance(prNumber, { github, projects, detailsUrl
   } catch (error) {
     const message = error instanceof AcceptanceError ? error.message : 'Could not verify Project 1 acceptance.';
     await post('failure', message.slice(0, 140));
-    return { accepted: false, message };
+    throw new AcceptanceError(message);
   }
-  const message = `Issue #${issue.number} is Accepted in Project 1.`;
-  await post('success', message);
-  return { accepted: true, message };
+  const message = accepted
+    ? `Issue #${issue.number} is Accepted in Project 1.`
+    : `Issue #${issue.number} is not Accepted in Project 1. Ask the human reviewer to accept it and refresh.`;
+  await post(accepted ? 'success' : 'failure', message);
+  return { accepted, message };
 }
 
 function apiClient(token, name) {
@@ -144,22 +145,26 @@ function apiClient(token, name) {
   };
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+export async function runAcceptance(env) {
   try {
-    const rawNumber = process.env.ACCEPTANCE_PR_NUMBER ?? '';
+    const rawNumber = env.ACCEPTANCE_PR_NUMBER ?? '';
     const prNumber = Number(rawNumber);
     if (!/^[1-9]\d*$/.test(rawNumber) || !Number.isSafeInteger(prNumber) || prNumber > 2147483647) {
       throw new AcceptanceError('Provide a valid pull request number.');
     }
-    const result = await refreshAcceptance(prNumber, {
-      github: apiClient(process.env.GITHUB_TOKEN, 'Repository'),
-      projects: apiClient(process.env.PROJECT_READ_TOKEN, 'Project'),
-      detailsUrl: `https://github.com/${repository}/actions/runs/${process.env.GITHUB_RUN_ID}`,
+    const { message } = await refreshAcceptance(prNumber, {
+      github: apiClient(env.GITHUB_TOKEN, 'Repository'),
+      projects: apiClient(env.PROJECT_READ_TOKEN, 'Project'),
+      detailsUrl: `https://github.com/${repository}/actions/runs/${env.GITHUB_RUN_ID}`,
     });
-    console.log(result.message);
-    process.exitCode = result.accepted ? 0 : 1;
+    console.log(message);
+    return 0;
   } catch (error) {
     console.error(error instanceof AcceptanceError ? error.message : 'Human acceptance could not be published.');
-    process.exitCode = 1;
+    return 1;
   }
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  process.exitCode = await runAcceptance(process.env);
 }

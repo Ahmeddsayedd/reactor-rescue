@@ -113,6 +113,21 @@ it('reports a failed join and can retry successfully', async () => {
   expect(connection.getSnapshot().status).toBe('connected');
 });
 
+it('notifies a subscriber once when it resubscribes during an update', async () => {
+  const listener = vi.fn(() => {
+    unsubscribe();
+    unsubscribe = connection.subscribe(listener);
+  });
+  let unsubscribe = connection.subscribe(listener);
+  try {
+    const joining = connection.join(owner.roomId);
+    expect(listener).toHaveBeenCalledTimes(1);
+    expect(await joining).toBe(true);
+  } finally {
+    unsubscribe();
+  }
+});
+
 it('uses a configured Vite endpoint when no explicit endpoint is supplied', async () => {
   vi.stubEnv('VITE_COLYSEUS_ENDPOINT', `  ${harness.origin}  `);
   connection = createRoomConnection();

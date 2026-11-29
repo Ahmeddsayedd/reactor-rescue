@@ -41,7 +41,9 @@ export function createRoomConnection(endpoint?: string) {
 
   function publish(next: ConnectionSnapshot) {
     snapshot = next;
-    for (const listener of listeners) listener();
+    for (const listener of [...listeners]) {
+      if (listeners.has(listener)) listener();
+    }
   }
 
   function attach(room: Room<unknown, SynchronizedRoomState>) {

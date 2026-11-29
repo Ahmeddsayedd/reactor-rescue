@@ -1,0 +1,79 @@
+export const PLAYER_ROLES = ['engineer', 'operator', 'technician', 'commander'] as const;
+export type PlayerRole = typeof PLAYER_ROLES[number];
+export type CrewSize = 2 | 3 | 4;
+
+/** Client-generated key. The server deduplicates round actions per seat and round. */
+export type ActionRequestId = string;
+export type RoundId = string;
+/** Server-issued ID of the current repair request, distinct from the sender's action ID. */
+export type CooperationRequestId = string;
+
+export type LobbyIntent =
+  | { kind: 'set-display-name'; displayName: string }
+  | { kind: 'set-crew-size'; crewSize: CrewSize }
+  | { kind: 'select-role'; role: PlayerRole }
+  | { kind: 'set-ready'; ready: boolean }
+  | { kind: 'add-bot' }
+  | { kind: 'remove-bot'; botSeatId: string }
+  | { kind: 'launch-round' }
+  | { kind: 'replay' };
+
+export type RoundIntent =
+  | { kind: 'cool' }
+  | { kind: 'route-power' }
+  | { kind: 'repair' }
+  | { kind: 'request-coordinated-repair' }
+  | { kind: 'confirm-coordinated-repair'; cooperationRequestId: CooperationRequestId };
+
+type LobbyRequestIdentity = { scope: 'lobby'; requestId: ActionRequestId };
+type RoundRequestIdentity = { scope: 'round'; requestId: ActionRequestId; roundId: RoundId };
+
+/** Wire data is untrusted. The server resolves the actor and validates every intent. */
+export type ActionRequest =
+  | (LobbyRequestIdentity & { intent: LobbyIntent })
+  | (RoundRequestIdentity & { intent: RoundIntent });
+
+export const ACTION_REJECTION_CODES = [
+  'invalid-payload',
+  'wrong-phase',
+  'wrong-round',
+  'seat-not-eligible',
+  'host-required',
+  'room-full',
+  'capacity-below-occupancy',
+  'bot-not-found',
+  'role-required',
+  'role-unavailable',
+  'lobby-not-ready',
+  'on-cooldown',
+  'insufficient-energy',
+  'repair-request-already-open',
+  'repair-request-not-active',
+  'same-seat',
+  'cooperation-already-complete',
+] as const;
+export type ActionRejectionCode = typeof ACTION_REJECTION_CODES[number];
+
+/** Echoes request identity so clients can correlate replies and recognize stale rounds. */
+export type ActionAcknowledgement = (LobbyRequestIdentity | RoundRequestIdentity) & (
+  | { result: 'accepted' }
+  | { result: 'rejected'; code: ActionRejectionCode }
+);
+
+export type RoundOutcome =
+  | { result: 'victory'; reason: 'stabilized' }
+  | { result: 'defeat'; reason: 'meltdown' | 'system-failure' | 'unstable-reactor' | 'cooperation-incomplete' };
+
+export type RoundSummary = {
+  outcome: RoundOutcome;
+  elapsedTicks: number;
+  finalResources: { temperature: number; energy: number; integrity: number };
+  cooperationComplete: boolean;
+};
+
+/** Server-owned round lifecycle. Launch and replay are transitions between phases. */
+export type RoundState =
+  | { phase: 'lobby' }
+  | { phase: 'active'; roundId: RoundId }
+  | { phase: 'summary'; roundId: RoundId; summary: RoundSummary };
+export type RoundPhase = RoundState['phase'];

@@ -1,0 +1,36 @@
+name: Feature request
+description: Propose a feature or improvement for Reactor Rescue.
+body:
+  - type: textarea
+    id: goal
+    attributes:
+      label: Goal
+      description: Describe the proposed feature, who it helps, and the outcome it should achieve.
+    validations:
+      required: true
+  - type: textarea
+    id: done-when
+    attributes:
+      label: Done when
+      description: List concrete, verifiable acceptance criteria as a Markdown checklist. Start each item with `- [ ]`.
+    validations:
+      required: true
+  - type: textarea
+    id: implementation-notes
+    attributes:
+      label: Implementation notes
+      description: Note relevant technical constraints, dependencies, and affected parts of the codebase.
+  - type: textarea
+    id: out-of-scope
+    attributes:
+      label: Out of scope
+      description: Identify related work that falls outside this issue.
+  - type: textarea
+    id: testing
+    attributes:
+      label: Testing
+      description: Describe the automated tests or manual checks expected to verify the feature.
+labels:
+  - enhancement
+projects:
+  - Ahmeddsayedd/1

@@ -1,16 +1,17 @@
+import { once } from 'node:events';
+import { Room } from '@colyseus/core';
+import { Client } from '@colyseus/sdk';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { createHttpServer } from './http.ts';
+import { createMultiplayerServer } from './http.ts';
 
-describe('HTTP health endpoint', () => {
-  const server = createHttpServer();
+describe('shared HTTP and Colyseus listener', () => {
+  const { httpServer, gameServer, listen } = createMultiplayerServer(false);
   let origin: string;
 
   beforeAll(async () => {
-    await new Promise<void>((resolve, reject) => {
-      server.once('error', reject);
-      server.listen(0, '127.0.0.1', resolve);
-    });
-    const address = server.address();
+    gameServer.define('transport-smoke-test', class extends Room {});
+    await listen(0, '127.0.0.1');
+    const address = httpServer.address();
     if (!address || typeof address === 'string') {
       throw new Error('Expected the test server to bind a TCP port');
     }
@@ -18,11 +19,9 @@ describe('HTTP health endpoint', () => {
   });
 
   afterAll(async () => {
-    if (server.listening) {
-      await new Promise<void>((resolve, reject) => {
-        server.close((error) => (error ? reject(error) : resolve()));
-      });
-    }
+    const closed = httpServer.listening ? once(httpServer, 'close') : undefined;
+    await gameServer.gracefullyShutdown(false);
+    await closed;
   });
 
   it('returns HTTP 200 and a JSON health status', async () => {
@@ -33,16 +32,29 @@ describe('HTTP health endpoint', () => {
     await expect(response.json()).resolves.toEqual({ status: 'ok' });
   });
 
-  it('rejects unsupported methods and advertises GET', async () => {
-    const response = await fetch(`${origin}/health`, { method: 'POST' });
+  it.each(['POST', 'OPTIONS'])('rejects %s and advertises GET', async (method) => {
+    const response = await fetch(`${origin}/health`, { method });
 
     expect(response.status).toBe(405);
     expect(response.headers.get('allow')).toBe('GET');
   });
 
-  it('returns HTTP 404 for unknown paths', async () => {
-    const response = await fetch(`${origin}/healthcheck`);
+  it.each(['/', '/healthcheck'])('returns HTTP 404 for %s', async (path) => {
+    expect((await fetch(`${origin}${path}`)).status).toBe(404);
+  });
 
-    expect(response.status).toBe(404);
+  it('connects a real Colyseus WebSocket client on the health port', async () => {
+    const client = new Client(origin);
+    const room = await client.create('transport-smoke-test');
+    try {
+      expect(room.connection.isOpen).toBe(true);
+      expect(room.sessionId).not.toBe('');
+      const health = await fetch(`${origin}/health`);
+      expect(health.status).toBe(200);
+      await expect(health.json()).resolves.toEqual({ status: 'ok' });
+    } finally {
+      await room.leave();
+    }
+    expect(room.connection.isOpen).toBe(false);
   });
 });

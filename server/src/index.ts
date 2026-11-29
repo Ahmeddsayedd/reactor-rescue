@@ -1,6 +1,7 @@
 import { DEFAULT_HTTP_PORT } from '../../shared/src/health.ts';
-import { createHttpServer } from './http.ts';
+import { createMultiplayerServer } from './http.ts';
 
-createHttpServer().listen(DEFAULT_HTTP_PORT, '127.0.0.1', () => {
-  console.log(`HTTP server listening at http://127.0.0.1:${DEFAULT_HTTP_PORT}`);
-});
+const host = '127.0.0.1';
+const { listen } = createMultiplayerServer();
+await listen(DEFAULT_HTTP_PORT, host);
+console.log(`HTTP and Colyseus listening at http://${host}:${DEFAULT_HTTP_PORT}`);

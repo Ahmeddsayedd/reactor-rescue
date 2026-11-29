@@ -5,12 +5,12 @@ This file is the single source of repository-specific working instructions for A
 ## Repository layout
 
 - `client/src/` contains the React landing page and styles. Root `index.html` is the browser entry point, and `vite.config.ts` configures the client build and proxies `/health` in development.
-- `server/src/` owns HTTP handling and process startup. `http.ts` provides the HTTP server and `GET /health`, `index.ts` starts it on loopback, and `http.test.ts` tests its HTTP behavior.
+- `server/src/` owns HTTP handling and process startup. `http.ts` shares one HTTP listener between `GET /health` and Colyseus, `index.ts` starts it on loopback, and `http.test.ts` tests HTTP and WebSocket connectivity.
 - `shared/src/` holds code that can be shared across application boundaries. `health.ts` defines the health route and default port used by the server and Vite. Keep browser-specific code in the client and Node-specific code in the server.
 - Root `package.json` and `package-lock.json` define a single npm project. The TypeScript configurations define strict checking and server emit, `eslint.config.js` configures linting, and `.nvmrc` identifies the supported Node major. `dist/` contains generated client, server, and shared output.
 - `.github/workflows/ci.yml`, `.github/workflows/security.yml`, and `.github/workflows/guardrails.yml` define project validation, security, and commit checks. `README.md` covers local setup and [branch-protection.md](docs/branch-protection.md) documents the active ruleset and read-only verification.
 
-The current application consists of a landing page and an HTTP health endpoint. Multiplayer transport, gameplay rules, and bots are planned functionality.
+The current application has a landing page, an HTTP health endpoint, and a Colyseus transport. Game rooms, gameplay rules, and bots are planned functionality.
 
 ## Commands
 
@@ -76,6 +76,6 @@ Never silence, bypass, or weaken security checks. Never expose secrets in logs, 
 
 ## Testing
 
-The commit validator tests live in `scripts/check-commits.test.mjs` and run as part of `npm run check`. The HTTP tests live in `server/src/http.test.ts` beside the HTTP implementation. The suite uses a real loopback server on an ephemeral port and checks the successful `GET /health` response, rejection of an unsupported method, and the unknown-route response. Run all tests with `npm test` or run the health suite with `npm test -- server/src/http.test.ts`. `npm run check` includes the full suite.
+The commit validator tests live in `scripts/check-commits.test.mjs` and run as part of `npm run check`. The integration suite in `server/src/http.test.ts` starts an ephemeral loopback listener, verifies the HTTP responses, and connects a real Colyseus SDK client to a test-only room on the same port. Run all tests with `npm test` or run the integration suite with `npm test -- server/src/http.test.ts`. `npm run check` includes the full suite.
 
 Add regression tests for bug fixes and meaningful automated tests for game rules as they are introduced. For future server-authoritative gameplay, the server must validate actions before applying state changes. Human and bot actions must enter the same validated action pipeline. Cover valid actions and representative rejected actions in tests.

@@ -15,6 +15,8 @@ Open the local URL printed by Vite (normally `http://localhost:5173`). The HTTP 
 
 Colyseus uses the same `http://127.0.0.1:3000` endpoint for matchmaking and WebSocket connections. The integration tests register a test-only room to verify connectivity.
 
+The [browser connection adapter](client/src/room-connection.ts) defaults to that endpoint in Vite development and to the page's origin in production. Set `VITE_COLYSEUS_ENDPOINT` to use a different server. Create one adapter per room-flow owner, subscribe with `useRoomConnection`, and call `join(roomId)` explicitly. Join returns `false` on failure or when another connection operation prevents it. The last React subscriber's cleanup releases the room.
+
 | Command | Purpose |
 | --- | --- |
 | `npm run dev` | Start the Vite client and watch the TypeScript HTTP server. |

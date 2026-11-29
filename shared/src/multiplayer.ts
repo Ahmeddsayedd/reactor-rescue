@@ -1,6 +1,7 @@
 export const PLAYER_ROLES = ['engineer', 'operator', 'technician', 'commander'] as const;
 export type PlayerRole = typeof PLAYER_ROLES[number];
 export type CrewSize = 2 | 3 | 4;
+export const ACTION_MESSAGE = 'action';
 
 /** Client-generated key. The server deduplicates round actions per seat and round. */
 export type ActionRequestId = string;

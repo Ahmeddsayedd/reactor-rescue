@@ -7,7 +7,7 @@ it('loads the typed Colyseus client API', () => {
   expect(client.joinById).toBeTypeOf('function');
 });
 
-it('bundles the Colyseus client for the browser without Node externals', async () => {
+it('bundles the browser connection adapter and SDK without Node externals', async () => {
   const entry = 'colyseus-browser-smoke';
   const result = await build({
     configFile: false,
@@ -22,13 +22,17 @@ it('bundles the Colyseus client for the browser without Node externals', async (
     plugins: [{
       name: entry,
       resolveId: (id) => id === entry ? '\0' + entry : undefined,
-      load: (id) => id === '\0' + entry ? 'export { Client } from "@colyseus/sdk";' : undefined,
+      load: (id) => id === '\0' + entry
+        ? 'export { Client } from "@colyseus/sdk"; export { createRoomConnection, useRoomConnection } from "/client/src/room-connection.ts";'
+        : undefined,
     }],
   });
 
   if (!('output' in result)) throw new Error('Expected one browser build output');
   const chunks = result.output.filter((output) => output.type === 'chunk');
-  expect(chunks.find((chunk) => chunk.isEntry)?.exports).toContain('Client');
+  expect(chunks.find((chunk) => chunk.isEntry)?.exports).toEqual(expect.arrayContaining([
+    'Client', 'createRoomConnection', 'useRoomConnection',
+  ]));
   expect(chunks.flatMap((chunk) => chunk.moduleIds)).not.toEqual(expect.arrayContaining([
     expect.stringContaining('__vite-browser-external'),
   ]));

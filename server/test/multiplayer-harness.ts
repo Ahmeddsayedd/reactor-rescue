@@ -1,4 +1,3 @@
-import { once } from 'node:events';
 import type { Room as ServerRoom } from '@colyseus/core';
 import { Client, type Room } from '@colyseus/sdk';
 import { createMultiplayerServer } from '../src/http.ts';
@@ -7,7 +6,7 @@ let serverActive = false;
 
 export async function startMultiplayerHarness(roomTypes: Record<string, new () => ServerRoom>) {
   if (serverActive) throw new Error('Close the active multiplayer harness before starting another in this worker');
-  const { httpServer, gameServer, listen } = createMultiplayerServer(false);
+  const { httpServer, gameServer, listen, stop } = createMultiplayerServer();
   serverActive = true;
   const registeredRooms: string[] = [];
   const leaveRooms: (() => Promise<number>)[] = [];
@@ -16,9 +15,7 @@ export async function startMultiplayerHarness(roomTypes: Record<string, new () =
   async function shutdown() {
     try {
       const results = await Promise.allSettled(leaveRooms.map((leave) => leave()));
-      const closed = httpServer.listening ? once(httpServer, 'close') : undefined;
-      await gameServer.gracefullyShutdown(false);
-      await closed;
+      await stop();
       const failures = results.filter((result) => result.status === 'rejected');
       if (failures.length) {
         throw new AggregateError(failures.map((result) => result.reason), 'Could not close all multiplayer clients');
@@ -58,6 +55,7 @@ export async function startMultiplayerHarness(roomTypes: Record<string, new () =
       origin,
       createRoom: <State>(name: string) => connect<State>((client) => client.create<State>(name)),
       joinRoom: <State>(id: string) => connect<State>((client) => client.joinById<State>(id)),
+      stopServer: stop,
       close,
     };
   } catch (error) {

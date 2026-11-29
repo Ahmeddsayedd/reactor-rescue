@@ -23,15 +23,21 @@ const handleHttpRequest: RequestListener = (request, response) => {
   response.end(JSON.stringify({ status: 'ok' }));
 };
 
-export function createMultiplayerServer(gracefullyShutdown = true) {
+export function createMultiplayerServer() {
   const httpServer = createServer(handleHttpRequest);
+  let starting: Promise<void> | undefined;
+  let shutdown: Promise<void> | undefined;
+  let stopping = false;
   const gameServer = new Server({
-    transport: new WebSocketTransport({ server: httpServer }),
-    gracefullyShutdown,
+    transport: new WebSocketTransport({
+      server: httpServer,
+      beforeUpgrade: () => stopping ? new Response(null, { status: 503 }) : undefined,
+    }),
+    gracefullyShutdown: false,
     greet: false,
   });
 
-  async function listen(port: number, host: string) {
+  async function bind(port: number, host: string) {
     await Promise.all([once(httpServer, 'listening'), gameServer.listen(port, host)]);
 
     // Colyseus prepends its router on startup. Dispatch each request once
@@ -39,13 +45,14 @@ export function createMultiplayerServer(gracefullyShutdown = true) {
     const listeners = httpServer.listeners('request') as RequestListener[];
     const matchmaking = listeners.find((listener) => listener !== handleHttpRequest);
     if (listeners.length !== 2 || !matchmaking || !listeners.includes(handleHttpRequest)) {
-      await gameServer.gracefullyShutdown(false);
       throw new Error('Expected one Colyseus request handler on the shared HTTP server');
     }
     httpServer.removeListener('request', matchmaking);
     httpServer.removeListener('request', handleHttpRequest);
     httpServer.on('request', (request, response) => {
-      if (requestPath(request.url)?.startsWith('/matchmake/')) {
+      if (stopping) {
+        response.writeHead(503, { Connection: 'close' }).end();
+      } else if (requestPath(request.url)?.startsWith('/matchmake/')) {
         matchmaking.call(httpServer, request, response);
       } else {
         handleHttpRequest(request, response);
@@ -53,5 +60,25 @@ export function createMultiplayerServer(gracefullyShutdown = true) {
     });
   }
 
-  return { httpServer, gameServer, listen };
+  function listen(port: number, host: string) {
+    if (stopping) return Promise.reject(new Error('The multiplayer server is stopping'));
+    return starting ??= bind(port, host);
+  }
+
+  function stop() {
+    stopping = true;
+    return shutdown ??= (async () => {
+      // If a stop arrived while binding, wait for startup to settle.
+      await starting?.catch(() => {});
+      const closed = httpServer.listening
+        ? new Promise<void>((resolve, reject) => {
+          httpServer.close((error) => error ? reject(error) : resolve());
+        })
+        : Promise.resolve();
+      // Stop the HTTP listener before Colyseus locks and disposes its rooms.
+      await Promise.all([closed, gameServer.gracefullyShutdown(false)]);
+    })();
+  }
+
+  return { httpServer, gameServer, listen, stop };
 }

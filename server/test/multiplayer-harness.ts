@@ -1,0 +1,108 @@
+import { once } from 'node:events';
+import type { Room as ServerRoom } from '@colyseus/core';
+import { Client, type Room } from '@colyseus/sdk';
+import { createMultiplayerServer } from '../src/http.ts';
+
+let serverActive = false;
+
+export async function startMultiplayerHarness(roomTypes: Record<string, new () => ServerRoom>) {
+  if (serverActive) throw new Error('Close the active multiplayer harness before starting another in this worker');
+  const { httpServer, gameServer, listen } = createMultiplayerServer(false);
+  serverActive = true;
+  const registeredRooms: string[] = [];
+  const leaveRooms: (() => Promise<number>)[] = [];
+  let closing: Promise<void> | undefined;
+
+  async function shutdown() {
+    try {
+      const results = await Promise.allSettled(leaveRooms.map((leave) => leave()));
+      const closed = httpServer.listening ? once(httpServer, 'close') : undefined;
+      await gameServer.gracefullyShutdown(false);
+      await closed;
+      const failures = results.filter((result) => result.status === 'rejected');
+      if (failures.length) {
+        throw new AggregateError(failures.map((result) => result.reason), 'Could not close all multiplayer clients');
+      }
+    } finally {
+      for (const name of registeredRooms) gameServer.removeRoomType(name);
+      serverActive = false;
+    }
+  }
+
+  function close() {
+    return closing ??= shutdown();
+  }
+
+  try {
+    for (const [name, room] of Object.entries(roomTypes)) {
+      gameServer.define(name, room);
+      registeredRooms.push(name);
+    }
+    await listen(0, '127.0.0.1');
+    const address = httpServer.address();
+    if (!address || typeof address === 'string') throw new Error('Expected an ephemeral TCP listener');
+    const origin = `http://127.0.0.1:${address.port}`;
+
+    async function connect<State>(join: (client: Client) => Promise<Room<unknown, State>>) {
+      if (closing) throw new Error('The multiplayer harness is closing');
+      const room = await join(new Client(origin));
+      if (closing) {
+        await room.leave();
+        throw new Error('The multiplayer harness closed during connection');
+      }
+      leaveRooms.push(() => room.leave());
+      return room;
+    }
+
+    return {
+      origin,
+      createRoom: <State>(name: string) => connect<State>((client) => client.create<State>(name)),
+      joinRoom: <State>(id: string) => connect<State>((client) => client.joinById<State>(id)),
+      close,
+    };
+  } catch (error) {
+    await close();
+    throw error;
+  }
+}
+
+/** Match either the already-decoded snapshot or a later patch. */
+export function waitForRoomState<State>(
+  room: Room<unknown, State>,
+  matches: (state: State) => boolean,
+  timeoutMs = 2_000,
+): Promise<State> {
+  return new Promise((resolve, reject) => {
+    function cleanup() {
+      clearTimeout(timeout);
+      room.onStateChange.remove(check);
+      room.onLeave.remove(left);
+    }
+
+    function check(state: State) {
+      try {
+        if (state != null && matches(state)) {
+          cleanup();
+          resolve(state);
+        }
+      } catch (error) {
+        cleanup();
+        reject(error);
+      }
+    }
+
+    function left() {
+      cleanup();
+      reject(new Error('Room connection closed before the expected state arrived'));
+    }
+
+    const timeout = setTimeout(() => {
+      cleanup();
+      reject(new Error(`Room state condition was not met within ${timeoutMs} ms`));
+    }, timeoutMs);
+    room.onStateChange(check);
+    room.onLeave(left);
+    if (room.connection.isOpen) check(room.state);
+    else left();
+  });
+}

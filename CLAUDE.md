@@ -76,6 +76,8 @@ Never silence, bypass, or weaken security checks. Never expose secrets in logs, 
 
 ## Testing
 
-The commit validator tests live in `scripts/check-commits.test.mjs` and run as part of `npm run check`. The integration suite in `server/src/http.test.ts` starts an ephemeral loopback listener, verifies the HTTP responses, and connects a real Colyseus SDK client to a test-only room on the same port. Run all tests with `npm test` or run the integration suite with `npm test -- server/src/http.test.ts`. `npm run check` includes the full suite.
+The commit validator tests live in `scripts/check-commits.test.mjs` and run as part of `npm run check`. Multiplayer integration tests use [the harness](server/test/multiplayer-harness.ts). Pass test room classes to `startMultiplayerHarness` to bind an ephemeral loopback port. Use `createRoom` and `joinRoom` to connect independent real SDK clients. Use `waitForRoomState` with a predicate to await the current snapshot or a later patch with a bounded timeout. Always await `close` in a test's `finally` or the suite's teardown. Colyseus shares one matchmaker per worker, so close the current harness before starting another in that worker.
+
+Run the focused suites with `npm test -- server/src/http.test.ts server/src/room-state.test.ts server/src/multiplayer-harness.test.ts`. They cover the health endpoint, real WebSocket connectivity, synchronization, and room and server isolation. `npm run check` includes all tests.
 
 Add regression tests for bug fixes and meaningful automated tests for game rules as they are introduced. For future server-authoritative gameplay, the server must validate actions before applying state changes. Human and bot actions must enter the same validated action pipeline. Cover valid actions and representative rejected actions in tests.

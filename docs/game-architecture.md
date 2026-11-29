@@ -1,0 +1,65 @@
+# Reactor Rescue game architecture
+
+Reactor Rescue uses TypeScript, React, Vite, Node.js 24, and Colyseus. One Node process owns the simulation and its in-memory rooms. Colyseus carries player intents and replicates public state. Shared TypeScript defines the wire contract. React displays server state and sends intents. Scope ends at one room's lifecycle and round rules. Accounts, persistent storage, and multi-instance coordination are outside this design.
+
+## Room and round lifecycle
+
+| Phase | Server behavior |
+| --- | --- |
+| Lobby | The human host selects a capacity of two, three, or four seats and can add or remove bot seats. Removing a bot frees its seat for a human. Slots cannot be overbooked. Humans select distinct specialties and mark themselves ready. |
+| Launch | Only the host can launch. At least one human must be connected, and every human seat must be connected, assigned a specialty, and ready. The server fills remaining seats with bots and assigns them unused specialties in table order. The server allocates one new round ID and resets the simulation. |
+| Active | The server advances one logical tick per simulated second. The round ends on a hard loss or after tick 180. Seats and specialties stay fixed. A permitted reconnect restores the same seat. A bot replacing a departed player inherits that seat, including its cooldowns and cooperation identity. |
+| Victory or defeat | The server finalizes exactly once and publishes a summary with the result, reason, elapsed ticks, final resources, and cooperation result. Ticks and gameplay actions stop. |
+| Replay | Only the host can return the room to the lobby. The room code, capacity, connected humans, selected specialties, and explicitly configured bots carry over. Launch-fill bots are discarded and human readiness resets. A later launch takes a fresh round ID and starts with fresh resources, cooldowns, requests, and cooperation state. |
+
+## Reactor rules
+
+These integer values are initial defaults for playtesting.
+
+| Resource | Initial | Range | End-of-step behavior |
+| --- | ---: | --- | --- |
+| Temperature | 40 | 0–100 | Rises by 1 each tick. A resulting temperature of 80 or more deals 2 integrity damage. |
+| Energy | 70 | 0–100 | Falls by 1 each tick. A resulting energy of 0 deals 1 integrity damage. |
+| Integrity | 90 | 0–100 | Takes the sum of heat and energy damage in the same tick. Repairs restore it up to 100. |
+
+Clamp each resource change immediately. A cost requires the full amount before any effects. An action at the cap follows its stated effects, including any costs. Each cooldown belongs to a seat and action kind. An action accepted at tick `t` with cooldown `n` is eligible again at `t + n`. A rejected action leaves cooldowns and gameplay state intact.
+
+| Action | Cost | Effect | Cooldown |
+| --- | --- | --- | --- |
+| Cool | 6 energy | Lower temperature by 10. | 4 ticks |
+| Route power | 0 energy | Restore 18 energy and raise temperature by 1. | 6 ticks |
+| Repair | 8 energy | Restore 10 integrity. | 5 ticks |
+| Request coordinated repair | 0 energy | Open one crew-wide request through tick `t + 8` inclusive. Reject if a request is open or cooperation is already complete. | 6 ticks |
+| Confirm coordinated repair | 8 energy | A different seat confirms the current request, restores 16 integrity, and marks cooperation complete for the round. A valid confirmation records completion even if integrity is already full. | Once per round |
+
+All seats can use every action. A specialty changes one parameter, so unused specialties never block a two-seat crew.
+
+| Specialty | Advantage |
+| --- | --- |
+| Engineer | Cool lowers temperature by 12. |
+| Operator | Route power restores 20 energy. |
+| Technician | Repair restores 14 integrity. |
+| Commander | A coordinated repair request opened by this seat stays open through tick `t + 10`. |
+
+The server records the requesting seat ID. A confirmation must reference that request and come from a different seat before it expires. Reconnect or bot takeover preserves seat identity and cannot satisfy the distinct-seat condition by itself. Both humans and bots can request or confirm. A stable reactor without a completed coordinated repair loses at the deadline.
+
+## Deterministic step and outcome
+
+1. Advance the logical tick. Expire any request whose last eligible tick has passed. Process intents queued before the step began in server receipt order. Requests arriving during a step wait for the next one.
+2. Resolve the actor from the connection or bot seat. Use the same dispatcher for both. Check payload, round ID, phase, seat ownership, request ID, cooldown, cost, and action preconditions against the latest state. Repeated request IDs for the same seat and round return the prior result without reapplying effects. Apply accepted effects atomically and acknowledge them. Rejections may return a reason and do not change gameplay state.
+3. Apply drift and then damage using the resulting temperature and energy. Resolve outcomes in this order:
+   - Temperature at 100 means defeat by meltdown.
+   - Otherwise, integrity at 0 means defeat by system failure.
+   - If neither hard loss applies, continue until tick 180.
+   - At tick 180, victory requires temperature at most 65, energy at least 20, integrity at least 60, and completed cooperation. If any resource fails, record an unstable-reactor defeat. If all three pass but cooperation is incomplete, record a cooperation defeat.
+4. Publish the resulting state. Once terminal, reject gameplay input and discard any queued future actions. The same initial state, ordered intents, and tick sequence give the same result. Use explicit ticks in tests and keep clock and transport outside rule transitions.
+
+## Example timelines
+
+The following values are measured after each tick and shown as temperature / energy / integrity.
+
+| Scenario | Timeline | Result |
+| --- | --- | --- |
+| Two-seat crew | At ticks 5, 15, …, 175, an Engineer routes power and a Technician cools, in that order. At tick 60 the Technician requests coordinated repair. At tick 63 the Engineer confirms and the reactor reaches 49 / 71 / 100. | At tick 180, 58 / 88 / 100 and cooperation complete produces victory. |
+| Stable solo actions | A Technician issues the same basic routing and cooling sequence with the second seat idle. The Technician can request coordinated repair but cannot confirm their own request. | At tick 180, 58 / 88 / 90 passes all resource thresholds. The incomplete cooperation objective causes defeat. |
+| Unattended reactor | The crew sends no actions. Heat damage starts at tick 40. | At tick 60, 100 / 10 / 48 causes a meltdown before the deadline. |

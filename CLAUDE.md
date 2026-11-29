@@ -5,7 +5,7 @@ This file is the single source of repository-specific working instructions for A
 ## Repository layout
 
 - `client/src/` contains the React landing page and styles. Root `index.html` is the browser entry point, and `vite.config.ts` configures the client build and proxies `/health` in development.
-- `server/src/` owns HTTP handling and process startup. `http.ts` shares one HTTP listener between `GET /health` and Colyseus, `index.ts` starts it on loopback, and `http.test.ts` tests HTTP and WebSocket connectivity.
+- `server/src/` owns HTTP handling and process startup. `http.ts` shares one listener between `GET /health` and Colyseus and owns shutdown. `runtime-config.ts` validates `HOST` and `PORT`, and `index.ts` handles SIGINT and SIGTERM. The default bind is loopback. See [runtime configuration](README.md#server-runtime).
 - `shared/src/` holds code that can be shared across application boundaries. `health.ts` defines the health route and default port used by the server and Vite. Keep browser-specific code in the client and Node-specific code in the server.
 - Root `package.json` and `package-lock.json` define a single npm project. The TypeScript configurations define strict checking and server emit, `eslint.config.js` configures linting, and `.nvmrc` identifies the supported Node major. `dist/` contains generated client, server, and shared output.
 - `.github/workflows/ci.yml`, `.github/workflows/security.yml`, and `.github/workflows/guardrails.yml` define project validation, security, and commit checks. `README.md` covers local setup and [branch-protection.md](docs/branch-protection.md) documents the active ruleset and read-only verification.
@@ -79,5 +79,7 @@ Never silence, bypass, or weaken security checks. Never expose secrets in logs, 
 The commit validator tests live in `scripts/check-commits.test.mjs` and run as part of `npm run check`. Multiplayer integration tests use [the harness](server/test/multiplayer-harness.ts). Pass test room classes to `startMultiplayerHarness` to bind an ephemeral loopback port. Use `createRoom` and `joinRoom` to connect independent real SDK clients. Use `waitForRoomState` with a predicate to await the current snapshot or a later patch with a bounded timeout. Always await `close` in a test's `finally` or the suite's teardown. Colyseus shares one matchmaker per worker, so close the current harness before starting another in that worker.
 
 Run the focused suites with `npm test -- server/src/http.test.ts server/src/room-state.test.ts server/src/multiplayer-harness.test.ts`. They cover the health endpoint, real WebSocket connectivity, synchronization, and room and server isolation. `npm run check` includes all tests.
+
+Run `npm test -- server/src/runtime-config.test.ts server/src/runtime.test.ts` for configuration, signal handling, and shutdown with active clients. The multiplayer harness uses the same stop path as the server.
 
 Add regression tests for bug fixes and meaningful automated tests for game rules as they are introduced. For future server-authoritative gameplay, the server must validate actions before applying state changes. Human and bot actions must enter the same validated action pipeline. Cover valid actions and representative rejected actions in tests.

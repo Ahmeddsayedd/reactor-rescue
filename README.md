@@ -28,3 +28,14 @@ The [browser connection adapter](client/src/room-connection.ts) defaults to that
 | `npm start` | Start the compiled HTTP server after building. Use Vite for the landing page during development. |
 
 `client/src` contains the browser entry point and styles. `server/src` contains the HTTP server and endpoint tests. `shared/src` contains constants shared by the server and Vite configuration.
+
+## Server runtime
+
+| Variable | Default | Accepted values |
+| --- | --- | --- |
+| `HOST` | `127.0.0.1` | A hostname or IP address. Use `0.0.0.0` to bind all IPv4 interfaces when the host requires it. |
+| `PORT` | `3000` | A decimal integer from 0 to 65535. Use a fixed port with Vite or a hosting proxy. Port 0 picks an available port for direct backend testing and prints the assigned port. |
+
+Set these in the process environment before running `npm start` or `npm run dev`. The Vite health proxy shares the backend host and port settings. Set `VITE_COLYSEUS_ENDPOINT` as well when the browser should connect to a different endpoint.
+
+On SIGINT or SIGTERM, the server stops accepting connections, drains the Colyseus rooms and their WebSocket connections, and waits for the HTTP listener to close. Shutdown waits for room disposal and in-flight HTTP requests. Rooms live in memory and are cleared on restart.

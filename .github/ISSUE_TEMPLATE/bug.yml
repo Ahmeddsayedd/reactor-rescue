@@ -1,0 +1,60 @@
+name: Bug report
+description: Report a reproducible defect in Reactor Rescue.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Do not include credentials, tokens, or other sensitive information in this report.**
+        Redact sensitive information from logs, screenshots, and other attachments before submitting.
+  - type: textarea
+    id: goal
+    attributes:
+      label: Goal
+      description: Summarize the defect and explain how it affects use of Reactor Rescue.
+    validations:
+      required: true
+  - type: textarea
+    id: steps-to-reproduce
+    attributes:
+      label: Steps to reproduce
+      description: List the prerequisites, inputs, and ordered steps needed to reproduce the defect.
+    validations:
+      required: true
+  - type: textarea
+    id: expected-behavior
+    attributes:
+      label: Expected behavior
+      description: Describe what should happen after following those steps.
+    validations:
+      required: true
+  - type: textarea
+    id: actual-behavior
+    attributes:
+      label: Actual behavior
+      description: Describe what happened and whether it occurs consistently.
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: Include the browser and version, operating system and version, and runtime version such as Node.js where relevant.
+  - type: textarea
+    id: additional-context
+    attributes:
+      label: Logs or additional context
+      description: Include relevant redacted logs, error messages, screenshots, or related issues.
+  - type: textarea
+    id: done-when
+    attributes:
+      label: Done when
+      description: >-
+        List concrete, verifiable acceptance criteria as a Markdown checklist.
+        Start each item with `- [ ]`. State the expected result when repeating the reproduction steps.
+        Require a regression test that reproduces the defect and verifies the fix where applicable.
+    validations:
+      required: true
+labels:
+  - bug
+projects:
+  - Ahmeddsayedd/1

@@ -4,6 +4,7 @@ export type CrewSize = 2 | 3 | 4;
 export const DEFAULT_CREW_SIZE: CrewSize = 4;
 export const ACTION_MESSAGE = 'action';
 export const ACTION_ACKNOWLEDGEMENT_MESSAGE = 'action-acknowledgement';
+export const YOUR_SEAT_MESSAGE = 'your-seat';
 export const REACTOR_RESCUE_ROOM = 'reactor-rescue';
 export const MULTIPLAYER_PROTOCOL_VERSION = 1;
 

@@ -32,7 +32,11 @@ Matchmaking reports `room-full` (460), `invalid-capacity` (461), or `admission-u
 
 In the lobby, `select-role` assigns Engineer, Operator, Technician, or Commander to the sender's own seat. The server checks availability and changes the assignment together. A successful role change clears readiness and releases the previous role. Selecting the same role leaves readiness as it was. Conflicts return `role-unavailable`, unrecognized roles return `invalid-role`, and requests outside the lobby return `wrong-phase`. Any two distinct specialties are valid for a two-seat crew.
 
-In the lobby, `set-ready` accepts a Boolean for the sender's own connected human seat. Marking ready requires a valid specialty and otherwise returns `role-required`. Marking not ready is allowed before choosing a specialty. The server publishes `lobbyReady` when at least one human seat exists and every human seat is connected, assigned a valid specialty, and ready. Bots do not contribute. The room exposes the live `isLobbyReady()` condition for future launch authorization.
+In the lobby, `set-ready` accepts a Boolean for the sender's own connected human seat. Marking ready requires a valid specialty and otherwise returns `role-required`. Marking not ready is allowed before choosing a specialty. The server publishes `lobbyReady` when at least one human seat exists and every human seat is connected, assigned a valid specialty, and ready. Bots do not contribute. Launch checks the live `isLobbyReady()` condition.
+
+`launch-round` requires the current connected host and a ready lobby. The occupied crew must fit its selected capacity and assigned specialties must be distinct. The server assigns one fresh round ID and changes the phase to active at tick zero in a single synchronous transition. Later launch requests receive `wrong-phase`. Fresh joins and outstanding reservations can no longer admit players. For this increment, unoccupied seats stay empty. Issue #66 adds bot filling, and the reactor simulation is a later increment.
+
+The browser opts in to a targeted `your-seat` message containing its public seat ID. It uses that ID with the synchronized host and readiness fields to present launch eligibility. The server still authorizes the command against the actual connection.
 
 ## Protocol compatibility
 

@@ -14,6 +14,10 @@ The [Colyseus room schema](../server/src/room-state.ts) carries the public roste
 
 In the lobby, `set-display-name` updates the sender's own seat and returns a typed acknowledgement to that connection. The server normalizes names to Unicode NFC, trims and collapses spaces, and bounds the normalized name to 24 Unicode code points. Inputs over 128 UTF-16 code units are rejected before normalization. Names allow letters, marks, numbers, spaces, periods, apostrophes, and hyphens, with at least one letter or number. Names are labels and may repeat. Matchmaking and lobby actions reject explicitly submitted player, seat, session, or reconnection identifiers with `identity-claim-not-allowed`. Clients correlate acknowledgements using a nonempty request ID of at most 128 UTF-16 code units.
 
+Hosts can choose two, three, or four seats when creating a room. The default is four. The first admitted seat owns the lobby, and the longest-connected remaining seat takes over if the host leaves. The host can use `set-crew-size` in the lobby. A reduction below connected players plus pending reservations is rejected. Colyseus reserves seats against the current capacity, and the room checks the lobby phase again when a client consumes a reservation.
+
+Matchmaking reports `room-full` (460), `invalid-capacity` (461), or `admission-unavailable` (462). The invite flow resolves the room code before admission, so a valid code can still lead to a full or closed room. Capacity edits report `invalid-capacity`, `host-required`, `wrong-phase`, or `capacity-below-occupancy` through the lobby action acknowledgement.
+
 | Phase | Server behavior |
 | --- | --- |
 | Lobby | The human host selects a capacity of two, three, or four seats and can add or remove bot seats. Removing a bot frees its seat for a human. Slots cannot be overbooked. Humans select distinct specialties and mark themselves ready. |

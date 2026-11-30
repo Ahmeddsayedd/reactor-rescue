@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { DEFAULT_CREW_SIZE, type CrewSize } from '../../shared/src/multiplayer.ts';
 import { connectionProblem } from './connection-errors.ts';
 import { createInviteLink, readInviteLink } from './invite-link.ts';
 import { createRoomConnection, useRoomConnection } from './room-connection.ts';
@@ -28,6 +29,7 @@ function ShareInvite({ link }: { link: string }) {
 export function InviteControls({ page }: { page: URL }) {
   const invite = readInviteLink(page);
   const [connection] = useState(createRoomConnection);
+  const [crewSize, setCrewSize] = useState<CrewSize>(DEFAULT_CREW_SIZE);
   const snapshot = useRoomConnection(connection);
 
   if (invite.status === 'invalid') {
@@ -51,9 +53,20 @@ export function InviteControls({ page }: { page: URL }) {
   const invited = invite.status === 'valid';
   return <div className="invite-controls">
     {invited && <p>Invitation to room {invite.code}</p>}
+    {!invited && <label>
+      Crew size{' '}
+      <select value={crewSize} disabled={busy} onChange={(event) => {
+        const selected = Number(event.currentTarget.value);
+        if (selected === 2 || selected === 3 || selected === 4) setCrewSize(selected);
+      }}>
+        <option value={2}>2</option>
+        <option value={3}>3</option>
+        <option value={4}>4</option>
+      </select>
+    </label>}
     <button type="button" disabled={busy} onClick={() => void (invited
       ? connection.joinByCode(invite.code)
-      : connection.create())}>
+      : connection.create(crewSize))}>
       {invited ? 'Join room' : 'Create room'}
     </button>
     {busy && <p role="status">{snapshot.status === 'leaving' ? 'Leaving room…' : 'Connecting…'}</p>}

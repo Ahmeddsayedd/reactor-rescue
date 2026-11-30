@@ -1,9 +1,9 @@
 import { once } from 'node:events';
 import { createServer, type RequestListener } from 'node:http';
-import { Server } from '@colyseus/core';
+import { createRouter, matchMaker, Server, ServerError } from '@colyseus/core';
 import { WebSocketTransport } from '@colyseus/ws-transport';
 import { HEALTH_PATH } from '../../shared/src/health.ts';
-import { REACTOR_RESCUE_ROOM } from '../../shared/src/multiplayer.ts';
+import { ADMISSION_UNAVAILABLE_MATCHMAKE_CODE, REACTOR_RESCUE_ROOM } from '../../shared/src/multiplayer.ts';
 import { ROOM_CODE_PATH } from '../../shared/src/room-code.ts';
 import { ReactorRescueRoom } from './reactor-rescue-room.ts';
 import { RoomCodes } from './room-codes.ts';
@@ -27,6 +27,35 @@ const handleHttpRequest: RequestListener = (request, response) => {
   response.end(JSON.stringify({ status: 'ok' }));
 };
 
+async function reserveReactorSeat(request: Request) {
+  if (request.method !== 'POST') return;
+  const roomId = /^\/matchmake\/joinById\/([\w-]+)$/.exec(new URL(request.url).pathname)?.[1];
+  if (!roomId) return;
+  const room = matchMaker.getLocalRoomById(roomId);
+  if (!(room instanceof ReactorRescueRoom)) return;
+
+  let options;
+  try {
+    options = await request.json();
+  } catch {
+    return Response.json({ code: 400, error: 'invalid-payload' }, { status: 400 });
+  }
+
+  try {
+    await ReactorRescueRoom.onAuth('', options);
+    const listing = await matchMaker.driver.findOne({ roomId });
+    if (!listing || matchMaker.getLocalRoomById(roomId) !== room) {
+      throw new ServerError(ADMISSION_UNAVAILABLE_MATCHMAKE_CODE, 'admission-unavailable');
+    }
+    // Reserve immediately after checking the live room, before yielding to another join.
+    room.checkAdmission();
+    return Response.json(await matchMaker.reserveSeatFor(listing, options));
+  } catch (error) {
+    const status = error instanceof ServerError ? error.code : 500;
+    return Response.json({ code: status, error: error instanceof ServerError ? error.message : 'unexpected-server-error' }, { status });
+  }
+}
+
 export function createMultiplayerServer() {
   const httpServer = createServer(handleHttpRequest);
   const roomCodes = new RoomCodes();
@@ -41,6 +70,7 @@ export function createMultiplayerServer() {
     gracefullyShutdown: false,
     greet: false,
   });
+  gameServer.router = createRouter({}, { onRequest: reserveReactorSeat });
   gameServer.define(REACTOR_RESCUE_ROOM, class extends ReactorRescueRoom {
     constructor() {
       super(roomCodes);

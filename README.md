@@ -31,7 +31,7 @@ The [browser connection adapter](client/src/room-connection.ts) defaults to that
 
 ## Invite links
 
-Select **Create room**, then **Copy invite link**. Invitations use `/?invite=ABCD23` on the application's current origin and contain only the public six-character room code. Open the link in another browser or tab and select **Join room**. Codes are case-insensitive. The page displays an error for malformed, unknown, or expired invitations. A room's invitation expires when its last connection leaves and the room is disposed.
+Choose a **Crew size** of two, three, or four, then select **Create room** and **Copy invite link**. Invitations use `/?invite=ABCD23` on the application's current origin and contain only the public six-character room code. Open the link in another browser or tab and select **Join room**. Codes are case-insensitive. A full room or a room with an active round rejects new players. A room's invitation expires when its last connection leaves and the room is disposed.
 
 For a public deployment, serve the built client at the application origin and route `/room-code`, `/matchmake/`, and Colyseus WebSocket requests to the backend. Set `VITE_COLYSEUS_ENDPOINT` at build time if the backend uses a separate origin. The invite URL always uses the frontend origin. Local invitations use the current Vite origin and work wherever that frontend and its configured backend are reachable.
 

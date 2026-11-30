@@ -1,6 +1,7 @@
 export const PLAYER_ROLES = ['engineer', 'operator', 'technician', 'commander'] as const;
 export type PlayerRole = typeof PLAYER_ROLES[number];
 export type CrewSize = 2 | 3 | 4;
+export const DEFAULT_CREW_SIZE: CrewSize = 4;
 export const ACTION_MESSAGE = 'action';
 export const ACTION_ACKNOWLEDGEMENT_MESSAGE = 'action-acknowledgement';
 export const REACTOR_RESCUE_ROOM = 'reactor-rescue';
@@ -9,12 +10,18 @@ export const MULTIPLAYER_PROTOCOL_VERSION = 1;
 // Colyseus propagates the numeric code through HTTP matchmaking to the SDK.
 export const PROTOCOL_INCOMPATIBLE_MATCHMAKE_CODE = 409;
 export const IDENTITY_CLAIM_MATCHMAKE_CODE = 422;
+export const ROOM_FULL_MATCHMAKE_CODE = 460;
+export const INVALID_CAPACITY_MATCHMAKE_CODE = 461;
+export const ADMISSION_UNAVAILABLE_MATCHMAKE_CODE = 462;
 
 export type ConnectionErrorCode =
   | 'protocol-incompatible'
   | 'invalid-room-code'
   | 'identity-claim-not-allowed'
   | 'room-unavailable'
+  | 'room-full'
+  | 'invalid-capacity'
+  | 'admission-unavailable'
   | 'network-unavailable'
   | 'unexpected-server-error';
 
@@ -70,6 +77,7 @@ export const ACTION_REJECTION_CODES = [
   'invalid-display-name',
   'display-name-too-long',
   'identity-claim-not-allowed',
+  'invalid-capacity',
 ] as const;
 export type ActionRejectionCode = typeof ACTION_REJECTION_CODES[number];
 

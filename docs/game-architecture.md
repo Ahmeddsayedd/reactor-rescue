@@ -4,13 +4,15 @@ Reactor Rescue uses TypeScript, React, Vite, Node.js 24, and Colyseus. One Node 
 
 ## Room and round lifecycle
 
-The server registers the `reactor-rescue` room type. Each room starts with a fresh lobby snapshot and the initial reactor readings. Colyseus tracks client connections and automatically disposes empty rooms, stopping their clocks and clearing their timers. The current room lifecycle has no roster mutations or gameplay message handlers.
+The server registers the `reactor-rescue` room type. Each room starts with a fresh lobby snapshot and the initial reactor readings. Colyseus tracks client connections and automatically disposes empty rooms, stopping their clocks and clearing their timers.
 
 The initial room snapshot includes `roomCode`, a server-issued six-character code. To join, call `GET /room-code?code=...` and pass the returned `roomId` to the Colyseus SDK's `joinById`. The endpoint trims surrounding whitespace and accepts either ASCII letter case. It returns `400` with `invalid-room-code`, or `404` with `unknown-room-code` or `expired-room-code` in the JSON `error` field. The resolver only returns public room IDs. The SDK still handles seat reservations and connection credentials.
 
 Disposal removes the room ID mapping. The server keeps issued codes in memory until restart so an expired code cannot resolve to another room during that process lifetime. A restart clears that history. A room can close between resolution and the SDK join, in which case matchmaking rejects the join.
 
-The [Colyseus room schema](../server/src/room-state.ts) carries the public roster, phase, reactor readings, and server clock. Roster keys are public seat IDs. Session IDs and reconnect credentials stay outside the schema.
+The [Colyseus room schema](../server/src/room-state.ts) carries the public roster, phase, reactor readings, and server clock. On join, the server assigns distinct public player and seat IDs and a default name such as `Player 1`. A private, per-room mapping binds the connection to its seat. Leaving removes the mapping and roster entry. Each new connection gets fresh identities. Session IDs and reconnect credentials stay outside the schema.
+
+In the lobby, `set-display-name` updates the sender's own seat and returns a typed acknowledgement to that connection. The server normalizes names to Unicode NFC, trims and collapses spaces, and bounds the normalized name to 24 Unicode code points. Inputs over 128 UTF-16 code units are rejected before normalization. Names allow letters, marks, numbers, spaces, periods, apostrophes, and hyphens, with at least one letter or number. Names are labels and may repeat. Matchmaking and lobby actions reject explicitly submitted player, seat, session, or reconnection identifiers with `identity-claim-not-allowed`. Clients correlate acknowledgements using a nonempty request ID of at most 128 UTF-16 code units.
 
 | Phase | Server behavior |
 | --- | --- |

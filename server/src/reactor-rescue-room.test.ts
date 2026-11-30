@@ -61,10 +61,9 @@ it('creates production rooms with independent authoritative state', async () => 
     expect(peer.sessionId).not.toBe(first.sessionId);
     expect(other.roomId).not.toBe(first.roomId);
 
-    for (const room of [first, peer, other]) {
-      const state = await waitForRoomState(room, (snapshot) => snapshot.phase === 'lobby');
+    for (const [room, crewSize] of [[first, 2], [peer, 2], [other, 1]] as const) {
+      const state = await waitForRoomState(room, (snapshot) => snapshot.phase === 'lobby' && snapshot.crew?.size === crewSize);
       expect(state).toMatchObject({ temperature: 40, energy: 70, integrity: 90, elapsedTicks: 0, durationTicks: 180 });
-      expect(state.crew.size).toBe(0);
       expect(state.roundId).toBeUndefined();
     }
 

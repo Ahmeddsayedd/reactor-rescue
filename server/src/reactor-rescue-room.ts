@@ -7,6 +7,7 @@ import {
   type ActionAcknowledgement, type ActionRejectionCode, type PlayerRole,
 } from '../../shared/src/multiplayer.ts';
 import { validateDisplayName } from './display-name.ts';
+import { initializeReactorSimulation } from './reactor-simulation.ts';
 import type { RoomCodes } from './room-codes.ts';
 import { CrewSeatState, SynchronizedRoomState } from './room-state.ts';
 
@@ -32,6 +33,7 @@ export class ReactorRescueRoom extends Room<{ state: SynchronizedRoomState }> {
   #nextJoinOrder = 1;
   #code?: string;
   #roundTimer?: Delayed;
+  #simulation?: ReturnType<typeof initializeReactorSimulation>;
 
   constructor(roomCodes: RoomCodes) {
     super();
@@ -201,21 +203,24 @@ export class ReactorRescueRoom extends Room<{ state: SynchronizedRoomState }> {
     }
 
     // Keep validation and the phase change synchronous. The phase gates both launch and admission.
+    const simulation = initializeReactorSimulation();
+    this.#simulation = simulation;
     this.state.roundId = randomUUID();
-    this.state.elapsedTicks = 0;
+    Object.assign(this.state, simulation.readings);
     this.state.lobbyReady = false;
     this.state.phase = 'active';
     this.#roundTimer = this.clock.setInterval(() => this.#advanceRound(), 1_000);
   }
 
   #advanceRound() {
-    if (!this.#roundTimer || this.state.phase !== 'active') {
+    const simulation = this.#simulation;
+    if (!simulation || !this.#roundTimer || this.state.phase !== 'active') {
       this.#stopRoundTimer();
       return;
     }
 
-    this.state.elapsedTicks++;
-    if (this.state.elapsedTicks === this.state.durationTicks) {
+    this.state.elapsedTicks = ++simulation.readings.elapsedTicks;
+    if (simulation.readings.elapsedTicks === simulation.readings.durationTicks) {
       this.state.phase = 'expired';
       this.#stopRoundTimer();
     }
@@ -242,6 +247,7 @@ export class ReactorRescueRoom extends Room<{ state: SynchronizedRoomState }> {
 
   onDispose() {
     this.#stopRoundTimer();
+    this.#simulation = undefined;
     this.#seatsBySession.clear();
     if (this.#code) this.#roomCodes.release(this.#code);
   }

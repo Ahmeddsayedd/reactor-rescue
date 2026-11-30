@@ -60,6 +60,7 @@ it('launches one round across two clients despite duplicate and back-to-back req
     });
     expect(reservationResponse.ok).toBe(true);
     const reservation: SeatReservation = await reservationResponse.json();
+    Object.assign(hostClock.room.state, { temperature: 81, energy: 12, integrity: 31, elapsedTicks: 12, durationTicks: 45 });
 
     const replies = await sendActions(host, launch, launch, { ...launch, requestId: 'parallel' });
     expect(replies).toEqual([
@@ -75,6 +76,7 @@ it('launches one round across two clients despite duplicate and back-to-back req
     expect(hostState?.lobbyReady).toBe(false);
     expect(hostState?.elapsedTicks).toBe(0);
     expect(hostState?.durationTicks).toBe(180);
+    expect(hostState).toMatchObject({ temperature: 40, energy: 70, integrity: 90 });
     const active = hostState?.toJSON();
     expect(await sendActions(host, launch)).toEqual([expect.objectContaining({ result: 'rejected', code: 'wrong-phase' })]);
     await expect(harness.joinRoom(host.roomId)).rejects.toMatchObject({ code: ADMISSION_UNAVAILABLE_MATCHMAKE_CODE });
@@ -93,6 +95,7 @@ it('launches one round across two clients despite duplicate and back-to-back req
     const soloState = await waitForRoomState(solo, (state) => state.phase === 'active' && !!state.roundId);
     expect(soloState.roundId).not.toBe(hostState?.roundId);
     expect(soloState.crew.size).toBe(1);
+    expect(soloState).toMatchObject({ temperature: 40, energy: 70, integrity: 90, elapsedTicks: 0 });
     const soloTimer = soloClock.scheduled.mock.results[0]?.value;
     if (!soloTimer) throw new Error('Expected the solo round timer');
     verifyDisposal = () => {
@@ -105,6 +108,10 @@ it('launches one round across two clients despite duplicate and back-to-back req
     expect(hostClock.room.state.elapsedTicks).toBe(0);
     timer.tick(1);
     await Promise.all([host, guest].map((client) => waitForRoomState(client, (state) => state.elapsedTicks === 1)));
+    hostClock.room.state.energy = 55;
+    expect(await sendActions(host, launch)).toEqual([expect.objectContaining({ result: 'rejected', code: 'wrong-phase' })]);
+    expect(hostClock.room.state).toMatchObject({ energy: 55, elapsedTicks: 1 });
+    expect(soloClock.room.state.energy).toBe(70);
     expect(soloClock.room.state.elapsedTicks).toBe(0);
     soloTimer.tick(1_000);
     for (let second = 2; second <= 179; second++) timer.tick(1_000);

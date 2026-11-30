@@ -1,0 +1,37 @@
+import type { ActionAcknowledgement, ActionRequest, CooperationRequestId } from '../../shared/src/multiplayer.ts';
+
+type RoundAction = Extract<ActionRequest, { scope: 'round' }>;
+type RoundAcknowledgement = Extract<ActionAcknowledgement, { scope: 'round' }>;
+
+type ReactorReadings = {
+  temperature: number;
+  energy: number;
+  integrity: number;
+  elapsedTicks: number;
+  durationTicks: number;
+};
+
+export const initialReactorReadings = Object.freeze<ReactorReadings>({
+  temperature: 40,
+  energy: 70,
+  integrity: 90,
+  elapsedTicks: 0,
+  durationTicks: 180,
+});
+
+type CooperationRequest = {
+  id: CooperationRequestId;
+  requestingSeatId: string;
+  lastEligibleTick: number;
+};
+
+/** Allocate all mutable simulation data at launch, including when a room is reused. */
+export function initializeReactorSimulation() {
+  return {
+    readings: { ...initialReactorReadings },
+    queuedActions: [] as { seatId: string; action: RoundAction }[],
+    cooldownsBySeat: new Map<string, Map<RoundAction['intent']['kind'], number>>(),
+    acknowledgementsBySeat: new Map<string, Map<string, RoundAcknowledgement>>(),
+    cooperation: { complete: false, request: null as CooperationRequest | null },
+  };
+}

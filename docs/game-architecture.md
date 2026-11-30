@@ -40,6 +40,8 @@ In the lobby, `set-ready` accepts a Boolean for the sender's own connected human
 
 The browser opts in to a targeted `your-seat` message containing its public seat ID. It uses that ID with the synchronized host and readiness fields to present launch eligibility. The server still authorizes the command against the actual connection.
 
+An accepted launch starts one room-scoped timer. Each scheduled second advances the server by one logical tick, and the client displays `durationTicks - elapsedTicks` from the synchronized snapshot. Tick 180 enters the terminal `expired` phase and clears the timer. Room disposal also clears it. The deadline currently records time expiry alone. Reactor mechanics and outcome evaluation are future increments.
+
 ## Protocol compatibility
 
 The browser passes the shared `MULTIPLAYER_PROTOCOL_VERSION` as `protocolVersion` in Colyseus matchmaking options for creation and joining, including invite joins. The production room requires an exact numeric match before matchmaking reserves a seat. Missing, malformed, and unsupported versions all return matchmaking code `409` with the reason `protocol-incompatible`. Room-code lookup remains public and does not reserve a seat. Bump the shared version when changing the wire contract incompatibly, and deploy the browser and server together.

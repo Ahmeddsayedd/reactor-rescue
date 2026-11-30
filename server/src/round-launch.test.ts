@@ -28,6 +28,15 @@ async function sendActions(client: ClientRoom, ...actions: TestAction[]) {
 
 const launch = { requestId: 'launch', intent: { kind: 'launch-round' } };
 
+function controlRoomClock(client: ClientRoom) {
+  const room = matchMaker.getLocalRoomById(client.roomId);
+  if (!(room instanceof ReactorRescueRoom)) throw new Error('Expected production room');
+  // Keep the real patch transport running while tests advance only the round timer.
+  vi.spyOn(room.clock, 'tick').mockImplementation(() => {});
+  const scheduled = vi.spyOn(room.clock, 'setInterval');
+  return { room, scheduled };
+}
+
 async function ready(client: ClientRoom, role: string) {
   const replies = await sendActions(client,
     { requestId: 'role', intent: { kind: 'select-role', role } },
@@ -38,9 +47,11 @@ async function ready(client: ClientRoom, role: string) {
 
 it('launches one round across two clients despite duplicate and back-to-back requests', async () => {
   const harness = await startMultiplayerHarness({});
+  let verifyDisposal: (() => void) | undefined;
   try {
     const host = await harness.createRoom<SynchronizedRoomState>(REACTOR_RESCUE_ROOM);
     const guest = await harness.joinRoom<SynchronizedRoomState>(host.roomId);
+    const hostClock = controlRoomClock(host);
     await ready(host, 'technician');
     await ready(guest, 'commander');
     const reservationResponse = await fetch(`${harness.origin}/matchmake/joinById/${host.roomId}`, {
@@ -63,22 +74,58 @@ it('launches one round across two clients despite duplicate and back-to-back req
     expect(hostState?.crew.size).toBe(2);
     expect(hostState?.lobbyReady).toBe(false);
     expect(hostState?.elapsedTicks).toBe(0);
+    expect(hostState?.durationTicks).toBe(180);
     const active = hostState?.toJSON();
     expect(await sendActions(host, launch)).toEqual([expect.objectContaining({ result: 'rejected', code: 'wrong-phase' })]);
     await expect(harness.joinRoom(host.roomId)).rejects.toMatchObject({ code: ADMISSION_UNAVAILABLE_MATCHMAKE_CODE });
     await expect(new Client(harness.origin).consumeSeatReservation(reservation))
       .rejects.toMatchObject({ code: ADMISSION_UNAVAILABLE_MATCHMAKE_CODE });
     expect(host.state.toJSON()).toEqual(active);
+    expect(hostClock.scheduled).toHaveBeenCalledExactlyOnceWith(expect.any(Function), 1_000);
+    const timer = hostClock.scheduled.mock.results[0]?.value;
+    if (!timer) throw new Error('Expected the host round timer');
+    const clear = vi.spyOn(timer, 'clear');
 
     const solo = await harness.createRoom<SynchronizedRoomState>(REACTOR_RESCUE_ROOM);
+    const soloClock = controlRoomClock(solo);
     await ready(solo, 'technician');
     expect(await sendActions(solo, launch)).toEqual([expect.objectContaining({ result: 'accepted' })]);
     const soloState = await waitForRoomState(solo, (state) => state.phase === 'active' && !!state.roundId);
     expect(soloState.roundId).not.toBe(hostState?.roundId);
     expect(soloState.crew.size).toBe(1);
+    const soloTimer = soloClock.scheduled.mock.results[0]?.value;
+    if (!soloTimer) throw new Error('Expected the solo round timer');
+    verifyDisposal = () => {
+      expect(soloTimer.active).toBe(false);
+      soloTimer.tick(1_000);
+      expect(soloClock.room.state.elapsedTicks).toBe(1);
+    };
+
+    timer.tick(999);
+    expect(hostClock.room.state.elapsedTicks).toBe(0);
+    timer.tick(1);
+    await Promise.all([host, guest].map((client) => waitForRoomState(client, (state) => state.elapsedTicks === 1)));
+    expect(soloClock.room.state.elapsedTicks).toBe(0);
+    soloTimer.tick(1_000);
+    for (let second = 2; second <= 179; second++) timer.tick(1_000);
+    expect(hostClock.room.state).toMatchObject({ elapsedTicks: 179, phase: 'active' });
+    expect(timer.active).toBe(true);
+    timer.tick(1_000);
+    await Promise.all([host, guest].map(async (client) => {
+      const deadline = await waitForRoomState(client, (state) => state.phase === 'expired');
+      expect(deadline.elapsedTicks).toBe(180);
+    }));
+    expect(timer.active).toBe(false);
+    expect(clear).toHaveBeenCalledTimes(1);
+    timer.tick(1_000);
+    expect(hostClock.room.state.elapsedTicks).toBe(180);
+    expect(await sendActions(host, launch)).toEqual([expect.objectContaining({ result: 'rejected', code: 'wrong-phase' })]);
+    expect(hostClock.scheduled).toHaveBeenCalledTimes(1);
+    expect(soloClock.room.state).toMatchObject({ elapsedTicks: 1, phase: 'active' });
   } finally {
     await harness.close();
   }
+  verifyDisposal?.();
 });
 
 it('rejects unauthorized, malformed, unready, and invalid-crew launches without mutation', async () => {
@@ -89,6 +136,7 @@ it('rejects unauthorized, malformed, unready, and invalid-crew launches without 
     const localRoom = matchMaker.getLocalRoomById(host.roomId);
     if (!(localRoom instanceof ReactorRescueRoom)) throw new Error('Expected production room');
     const room = localRoom;
+    const scheduled = vi.spyOn(room.clock, 'setInterval');
 
     async function expectRejected(client: ClientRoom, code: string, action: TestAction = launch) {
       const before = room.state.toJSON();
@@ -116,6 +164,7 @@ it('rejects unauthorized, malformed, unready, and invalid-crew launches without 
     await expectRejected(host, 'capacity-below-occupancy');
     expect(room.state.phase).toBe('lobby');
     expect(room.state.roundId).toBeUndefined();
+    expect(scheduled).not.toHaveBeenCalled();
   } finally {
     await harness.close();
   }

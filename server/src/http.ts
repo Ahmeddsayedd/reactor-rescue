@@ -3,6 +3,7 @@ import { createServer, type RequestListener } from 'node:http';
 import { Server } from '@colyseus/core';
 import { WebSocketTransport } from '@colyseus/ws-transport';
 import { HEALTH_PATH } from '../../shared/src/health.ts';
+import { REACTOR_RESCUE_ROOM, ReactorRescueRoom } from './reactor-rescue-room.ts';
 
 function requestPath(url: string | undefined) {
   return url?.split('?', 1)[0];
@@ -36,6 +37,7 @@ export function createMultiplayerServer() {
     gracefullyShutdown: false,
     greet: false,
   });
+  gameServer.define(REACTOR_RESCUE_ROOM, ReactorRescueRoom);
 
   async function bind(port: number, host: string) {
     await Promise.all([once(httpServer, 'listening'), gameServer.listen(port, host)]);
@@ -77,6 +79,7 @@ export function createMultiplayerServer() {
         : Promise.resolve();
       // Stop the HTTP listener before Colyseus locks and disposes its rooms.
       await Promise.all([closed, gameServer.gracefullyShutdown(false)]);
+      gameServer.removeRoomType(REACTOR_RESCUE_ROOM);
     })();
   }
 

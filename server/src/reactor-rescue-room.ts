@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto';
-import { Room, ServerError, type Client } from '@colyseus/core';
+import { matchMaker, Room, ServerError, type Client } from '@colyseus/core';
 import {
-  ACTION_ACKNOWLEDGEMENT_MESSAGE, ACTION_MESSAGE, IDENTITY_CLAIM_MATCHMAKE_CODE,
+  ACTION_ACKNOWLEDGEMENT_MESSAGE, ACTION_MESSAGE, ADMISSION_UNAVAILABLE_MATCHMAKE_CODE,
+  DEFAULT_CREW_SIZE, IDENTITY_CLAIM_MATCHMAKE_CODE, INVALID_CAPACITY_MATCHMAKE_CODE, ROOM_FULL_MATCHMAKE_CODE,
   MULTIPLAYER_PROTOCOL_VERSION, PROTOCOL_INCOMPATIBLE_MATCHMAKE_CODE,
   type ActionAcknowledgement, type ActionRejectionCode,
 } from '../../shared/src/multiplayer.ts';
@@ -15,6 +16,10 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function hasIdentityClaim(value: Record<string, unknown>) {
   return ['playerId', 'seatId', 'sessionId', 'reconnectionToken'].some((key) => Object.hasOwn(value, key));
+}
+
+function isCrewSize(value: unknown) {
+  return value === 2 || value === 3 || value === 4;
 }
 
 export class ReactorRescueRoom extends Room<{ state: SynchronizedRoomState }> {
@@ -36,21 +41,34 @@ export class ReactorRescueRoom extends Room<{ state: SynchronizedRoomState }> {
     return true;
   }
 
-  onCreate() {
-    const state = new SynchronizedRoomState();
+  onCreate(options: { crewSize?: unknown }) {
+    const crewSize = options.crewSize === undefined ? DEFAULT_CREW_SIZE : options.crewSize;
+    if (!isCrewSize(crewSize)) throw new ServerError(INVALID_CAPACITY_MATCHMAKE_CODE, 'invalid-capacity');
+
+    this.maxClients = crewSize;
+    const state = new SynchronizedRoomState({ crewSize });
     this.setState(state);
     this.#code = this.#roomCodes.assign(this.roomId);
     state.roomCode = this.#code;
     this.onMessage<unknown>(ACTION_MESSAGE, (client, message) => this.#handleLobbyAction(client, message));
   }
 
+  checkAdmission() {
+    if (this.state.phase !== 'lobby') throw new ServerError(ADMISSION_UNAVAILABLE_MATCHMAKE_CODE, 'admission-unavailable');
+    if (this.hasReachedMaxClients()) throw new ServerError(ROOM_FULL_MATCHMAKE_CODE, 'room-full');
+    if (this.locked) throw new ServerError(ADMISSION_UNAVAILABLE_MATCHMAKE_CODE, 'admission-unavailable');
+  }
+
   onJoin(client: Client) {
+    // A round can start after matchmaking has issued a seat reservation.
+    if (this.state.phase !== 'lobby') throw new ServerError(ADMISSION_UNAVAILABLE_MATCHMAKE_CODE, 'admission-unavailable');
     const seatId = randomUUID();
     const player = new CrewSeatState({
       playerId: randomUUID(), displayName: `Player ${this.#nextPlayerNumber++}`, connected: true,
     });
     this.#seatsBySession.set(client.sessionId, seatId);
     this.state.crew.set(seatId, player);
+    this.state.hostSeatId ??= seatId;
   }
 
   onLeave(client: Client) {
@@ -58,34 +76,60 @@ export class ReactorRescueRoom extends Room<{ state: SynchronizedRoomState }> {
     if (!seatId) return;
     this.#seatsBySession.delete(client.sessionId);
     this.state.crew.delete(seatId);
+    if (this.state.hostSeatId === seatId) this.state.hostSeatId = this.state.crew.keys().next().value;
   }
 
-  #handleLobbyAction(client: Client, message: unknown) {
+  async #handleLobbyAction(client: Client, message: unknown) {
     if (!isRecord(message) || message.scope !== 'lobby') return;
     const { requestId } = message;
     if (typeof requestId !== 'string' || requestId.length === 0 || requestId.length > 128) return;
 
-    const code = this.#setDisplayName(client, message);
+    const code = await this.#applyLobbyAction(client, message);
     const acknowledgement: ActionAcknowledgement = code
       ? { scope: 'lobby', requestId, result: 'rejected', code }
       : { scope: 'lobby', requestId, result: 'accepted' };
     client.send(ACTION_ACKNOWLEDGEMENT_MESSAGE, acknowledgement);
   }
 
-  #setDisplayName(client: Client, message: Record<string, unknown>): ActionRejectionCode | undefined {
+  async #applyLobbyAction(client: Client, message: Record<string, unknown>): Promise<ActionRejectionCode | undefined> {
     const { intent } = message;
     if (hasIdentityClaim(message) || (isRecord(intent) && hasIdentityClaim(intent))) return 'identity-claim-not-allowed';
-    if (!isRecord(intent) || intent.kind !== 'set-display-name'
-      || !Object.keys(message).every((key) => key === 'scope' || key === 'requestId' || key === 'intent')
-      || !Object.keys(intent).every((key) => key === 'kind' || key === 'displayName')) return 'invalid-payload';
+    if (!isRecord(intent) || !Object.keys(message).every((key) => key === 'scope' || key === 'requestId' || key === 'intent')) {
+      return 'invalid-payload';
+    }
     if (this.state.phase !== 'lobby') return 'wrong-phase';
     const seatId = this.#seatsBySession.get(client.sessionId);
     const seat = seatId && this.state.crew.get(seatId);
-    if (!seat) return 'seat-not-eligible';
+    if (!seatId || !seat) return 'seat-not-eligible';
 
-    const name = validateDisplayName(intent.displayName);
-    if (name.code) return name.code;
-    seat.displayName = name.displayName;
+    switch (intent.kind) {
+      case 'set-display-name': {
+        if (!Object.keys(intent).every((key) => key === 'kind' || key === 'displayName')) return 'invalid-payload';
+        const name = validateDisplayName(intent.displayName);
+        if (name.code) return name.code;
+        seat.displayName = name.displayName;
+        return;
+      }
+      case 'set-crew-size':
+        if (!Object.keys(intent).every((key) => key === 'kind' || key === 'crewSize')) return 'invalid-payload';
+        return this.#setCrewSize(seatId, intent.crewSize);
+      default:
+        return 'invalid-payload';
+    }
+  }
+
+  async #setCrewSize(seatId: string, crewSize: unknown): Promise<ActionRejectionCode | undefined> {
+    if (this.state.hostSeatId !== seatId) return 'host-required';
+    if (!isCrewSize(crewSize)) return 'invalid-capacity';
+
+    // The local matchmaking listing counts live clients and in-flight reservations.
+    const listing = await matchMaker.driver.findOne({ roomId: this.roomId });
+    if (!listing || this.state.hostSeatId !== seatId) return 'host-required';
+    if (this.state.phase !== 'lobby') return 'wrong-phase';
+    if (crewSize < listing.clients) return 'capacity-below-occupancy';
+
+    this.state.crewSize = crewSize;
+    await this.setMatchmaking({ maxClients: crewSize });
   }
 
   onDispose() {

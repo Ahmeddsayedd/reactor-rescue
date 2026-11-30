@@ -1,5 +1,5 @@
 import { schema, t, type SchemaType } from '@colyseus/schema';
-import type { PlayerRole, RoundId, RoundPhase } from '../../shared/src/multiplayer.ts';
+import { DEFAULT_CREW_SIZE, type CrewSize, type PlayerRole, type RoundId, type RoundPhase } from '../../shared/src/multiplayer.ts';
 
 export const CrewSeatState = schema({
   displayName: t.string().default(''),
@@ -21,5 +21,7 @@ export const SynchronizedRoomState = schema({
   integrity: t.uint8().default(90),
   elapsedTicks: t.uint16().default(0),
   durationTicks: t.uint16().default(180),
+  crewSize: t.uint8<CrewSize>().default(DEFAULT_CREW_SIZE),
+  hostSeatId: t.string().optional(),
 }, 'SynchronizedRoomState');
 export type SynchronizedRoomState = SchemaType<typeof SynchronizedRoomState>;

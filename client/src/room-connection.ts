@@ -4,7 +4,7 @@ import type { SynchronizedRoomState } from '../../server/src/room-state.ts';
 import { DEFAULT_HTTP_PORT } from '../../shared/src/health.ts';
 import {
   ACTION_ACKNOWLEDGEMENT_MESSAGE, ACTION_MESSAGE, MULTIPLAYER_PROTOCOL_VERSION, REACTOR_RESCUE_ROOM,
-  type ActionAcknowledgement, type ActionRequest, type ConnectionErrorCode,
+  type ActionAcknowledgement, type ActionRequest, type ConnectionErrorCode, type CrewSize,
 } from '../../shared/src/multiplayer.ts';
 import { ROOM_CODE_PATH } from '../../shared/src/room-code.ts';
 import { classifyConnectionCode, ConnectionFailure, connectionProblem, describeConnectionFailure } from './connection-errors.ts';
@@ -29,7 +29,7 @@ type ConnectionSnapshot =
   | { readonly status: 'error'; readonly error: string; readonly errorCode: ConnectionErrorCode };
 
 const idle: ConnectionSnapshot = { status: 'idle' };
-type ConnectionTarget = { roomId: string } | { roomCode: string } | 'create';
+type ConnectionTarget = { roomId: string } | { roomCode: string } | { create: true; crewSize?: CrewSize };
 
 function defaultEndpoint() {
   return import.meta.env.VITE_COLYSEUS_ENDPOINT?.trim() || (import.meta.env.DEV
@@ -104,11 +104,11 @@ export function createRoomConnection(endpoint?: string) {
   function connect(target: ConnectionTarget): Promise<boolean> {
     if (leaving) return Promise.resolve(false);
     if (active) {
-      return Promise.resolve(target !== 'create' && ('roomId' in target
+      return Promise.resolve(!('create' in target) && ('roomId' in target
         ? active.room.roomId === target.roomId
         : active.room.state?.roomCode === target.roomCode));
     }
-    const key = target === 'create' ? target : 'roomId' in target ? `id:${target.roomId}` : `code:${target.roomCode}`;
+    const key = 'create' in target ? `create:${target.crewSize ?? ''}` : 'roomId' in target ? `id:${target.roomId}` : `code:${target.roomCode}`;
     if (pending) return pending.key === key ? pending.result : Promise.resolve(false);
 
     const abort = new AbortController();
@@ -118,8 +118,8 @@ export function createRoomConnection(endpoint?: string) {
         if (leaving) return false;
         const client = new Client(endpoint ?? defaultEndpoint());
         const options = { protocolVersion: MULTIPLAYER_PROTOCOL_VERSION };
-        if (target === 'create') {
-          room = await client.create<SynchronizedRoomState>(REACTOR_RESCUE_ROOM, options);
+        if ('create' in target) {
+          room = await client.create<SynchronizedRoomState>(REACTOR_RESCUE_ROOM, { ...options, crewSize: target.crewSize });
         } else {
           const roomId = 'roomId' in target ? target.roomId : await resolveInvite(client, target.roomCode, abort.signal);
           if (leaving) return false;
@@ -148,7 +148,7 @@ export function createRoomConnection(endpoint?: string) {
       }
     });
     pending = { key, result, abort };
-    publish(target === 'create' ? { status: 'creating' } : { status: 'joining', ...target });
+    publish('create' in target ? { status: 'creating' } : { status: 'joining', ...target });
     return result;
   }
 
@@ -199,7 +199,7 @@ export function createRoomConnection(endpoint?: string) {
     subscribe,
     join: (roomId: string) => connect({ roomId }),
     joinByCode: (roomCode: string) => connect({ roomCode }),
-    create: () => connect('create'),
+    create: (crewSize?: CrewSize) => connect({ create: true, ...(crewSize === undefined ? {} : { crewSize }) }),
     leave,
     sendAction,
   };

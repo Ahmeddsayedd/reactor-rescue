@@ -1,11 +1,17 @@
 import { CloseCode, ErrorCode, MatchMakeError } from '@colyseus/sdk';
-import { IDENTITY_CLAIM_MATCHMAKE_CODE, PROTOCOL_INCOMPATIBLE_MATCHMAKE_CODE, type ConnectionErrorCode } from '../../shared/src/multiplayer.ts';
+import {
+  ADMISSION_UNAVAILABLE_MATCHMAKE_CODE, IDENTITY_CLAIM_MATCHMAKE_CODE, INVALID_CAPACITY_MATCHMAKE_CODE,
+  PROTOCOL_INCOMPATIBLE_MATCHMAKE_CODE, ROOM_FULL_MATCHMAKE_CODE, type ConnectionErrorCode,
+} from '../../shared/src/multiplayer.ts';
 
 const messages: Record<ConnectionErrorCode, string> = {
   'protocol-incompatible': 'This game version is out of date. Refresh the page and try again.',
   'invalid-room-code': 'This invite has an invalid room code. Ask the host for a new link.',
   'identity-claim-not-allowed': 'The server assigns your seat. Refresh the page and try again.',
   'room-unavailable': 'This room is unavailable. Ask the host for a new link.',
+  'room-full': 'This room is full. Ask the host to free a seat or increase capacity.',
+  'invalid-capacity': 'Choose a crew size of two, three, or four.',
+  'admission-unavailable': 'This room is closed to new players. Ask the host when the lobby will reopen.',
   'network-unavailable': 'Could not reach the game server. Check your connection and try again.',
   'unexpected-server-error': 'The game could not complete the connection. Try again in a moment.',
 };
@@ -25,6 +31,12 @@ export function classifyConnectionCode(code: unknown): ConnectionErrorCode {
       return 'protocol-incompatible';
     case IDENTITY_CLAIM_MATCHMAKE_CODE:
       return 'identity-claim-not-allowed';
+    case ROOM_FULL_MATCHMAKE_CODE:
+      return 'room-full';
+    case INVALID_CAPACITY_MATCHMAKE_CODE:
+      return 'invalid-capacity';
+    case ADMISSION_UNAVAILABLE_MATCHMAKE_CODE:
+      return 'admission-unavailable';
     case 404:
     case 410:
     case ErrorCode.MATCHMAKE_INVALID_CRITERIA:

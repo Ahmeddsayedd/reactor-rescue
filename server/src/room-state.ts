@@ -24,5 +24,6 @@ export const SynchronizedRoomState = schema({
   durationTicks: t.uint16().default(180),
   crewSize: t.uint8<CrewSize>().default(DEFAULT_CREW_SIZE),
   hostSeatId: t.string().optional(),
+  lobbyReady: t.boolean().default(false),
 }, 'SynchronizedRoomState');
 export type SynchronizedRoomState = SchemaType<typeof SynchronizedRoomState>;

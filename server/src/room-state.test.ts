@@ -38,6 +38,7 @@ it('synchronizes identical initial state and server patches to two real clients'
       crew: { 'seat-1': { displayName: 'Riley', role: 'engineer', ready: false, connected: true, isBot: false } },
       phase: 'lobby', temperature: 40, energy: 70, integrity: 90, elapsedTicks: 0, durationTicks: 180,
       crewSize: 4,
+      lobbyReady: false,
     };
     const initialStates = await Promise.all(clients.map(
       (client) => waitForRoomState(client, (snapshot) => snapshot.crew?.has('seat-1')),

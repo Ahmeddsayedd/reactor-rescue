@@ -4,6 +4,8 @@ Reactor Rescue uses TypeScript, React, Vite, Node.js 24, and Colyseus. One Node 
 
 ## Room and round lifecycle
 
+The server registers the `reactor-rescue` room type. Each room starts with a fresh lobby snapshot and the initial reactor readings. Colyseus tracks client connections and automatically disposes empty rooms, stopping their clocks and clearing their timers. The current room lifecycle has no roster mutations or gameplay message handlers.
+
 The [Colyseus room schema](../server/src/room-state.ts) carries the public roster, phase, reactor readings, and server clock. Roster keys are public seat IDs. Session IDs and reconnect credentials stay outside the schema.
 
 | Phase | Server behavior |

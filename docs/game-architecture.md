@@ -30,6 +30,8 @@ Matchmaking reports `room-full` (460), `invalid-capacity` (461), or `admission-u
 
 In the lobby, `select-role` assigns Engineer, Operator, Technician, or Commander to the sender's own seat. The server checks availability and changes the assignment together. A successful role change clears readiness and releases the previous role. Selecting the same role leaves readiness as it was. Conflicts return `role-unavailable`, unrecognized roles return `invalid-role`, and requests outside the lobby return `wrong-phase`. Any two distinct specialties are valid for a two-seat crew.
 
+In the lobby, `set-ready` accepts a Boolean for the sender's own connected human seat. Marking ready requires a valid specialty and otherwise returns `role-required`. Marking not ready is allowed before choosing a specialty. The server publishes `lobbyReady` when at least one human seat exists and every human seat is connected, assigned a valid specialty, and ready. Bots do not contribute. The room exposes the live `isLobbyReady()` condition for future launch authorization.
+
 ## Protocol compatibility
 
 The browser passes the shared `MULTIPLAYER_PROTOCOL_VERSION` as `protocolVersion` in Colyseus matchmaking options for creation and joining, including invite joins. The production room requires an exact numeric match before matchmaking reserves a seat. Missing, malformed, and unsupported versions all return matchmaking code `409` with the reason `protocol-incompatible`. Room-code lookup remains public and does not reserve a seat. Bump the shared version when changing the wire contract incompatibly, and deploy the browser and server together.

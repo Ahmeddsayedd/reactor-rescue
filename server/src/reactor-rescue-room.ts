@@ -4,7 +4,7 @@ import {
   ACTION_ACKNOWLEDGEMENT_MESSAGE, ACTION_MESSAGE, ADMISSION_UNAVAILABLE_MATCHMAKE_CODE,
   DEFAULT_CREW_SIZE, IDENTITY_CLAIM_MATCHMAKE_CODE, INVALID_CAPACITY_MATCHMAKE_CODE, ROOM_FULL_MATCHMAKE_CODE,
   MULTIPLAYER_PROTOCOL_VERSION, PLAYER_ROLES, PROTOCOL_INCOMPATIBLE_MATCHMAKE_CODE,
-  type ActionAcknowledgement, type ActionRejectionCode,
+  type ActionAcknowledgement, type ActionRejectionCode, type PlayerRole,
 } from '../../shared/src/multiplayer.ts';
 import { validateDisplayName } from './display-name.ts';
 import type { RoomCodes } from './room-codes.ts';
@@ -20,6 +20,10 @@ function hasIdentityClaim(value: Record<string, unknown>) {
 
 function isCrewSize(value: unknown) {
   return value === 2 || value === 3 || value === 4;
+}
+
+function isPlayerRole(value: unknown): value is PlayerRole {
+  return PLAYER_ROLES.some((role) => role === value);
 }
 
 export class ReactorRescueRoom extends Room<{ state: SynchronizedRoomState }> {
@@ -59,6 +63,16 @@ export class ReactorRescueRoom extends Room<{ state: SynchronizedRoomState }> {
     if (this.locked) throw new ServerError(ADMISSION_UNAVAILABLE_MATCHMAKE_CODE, 'admission-unavailable');
   }
 
+  isLobbyReady() {
+    if (this.state.phase !== 'lobby') return false;
+    const humans = [...this.state.crew.values()].filter((seat) => !seat.isBot);
+    return humans.length > 0 && humans.every((seat) => seat.connected && isPlayerRole(seat.role) && seat.ready);
+  }
+
+  onBeforePatch() {
+    this.state.lobbyReady = this.isLobbyReady();
+  }
+
   onJoin(client: Client) {
     // A round can start after matchmaking has issued a seat reservation.
     if (this.state.phase !== 'lobby') throw new ServerError(ADMISSION_UNAVAILABLE_MATCHMAKE_CODE, 'admission-unavailable');
@@ -70,6 +84,7 @@ export class ReactorRescueRoom extends Room<{ state: SynchronizedRoomState }> {
     });
     this.#seatsBySession.set(client.sessionId, seatId);
     this.state.crew.set(seatId, player);
+    this.state.lobbyReady = false;
     this.state.hostSeatId ??= seatId;
   }
 
@@ -117,12 +132,21 @@ export class ReactorRescueRoom extends Room<{ state: SynchronizedRoomState }> {
         return this.#setCrewSize(seatId, intent.crewSize);
       case 'select-role': {
         if (!Object.keys(intent).every((key) => key === 'kind' || key === 'role')) return 'invalid-payload';
-        const role = PLAYER_ROLES.find((candidate) => candidate === intent.role);
-        if (!role) return 'invalid-role';
+        const { role } = intent;
+        if (!isPlayerRole(role)) return 'invalid-role';
         if (seat.role === role) return;
         if ([...this.state.crew.values()].some((occupied) => occupied.role === role)) return 'role-unavailable';
         seat.role = role;
         seat.ready = false;
+        return;
+      }
+      case 'set-ready': {
+        if (!Object.keys(intent).every((key) => key === 'kind' || key === 'ready') || typeof intent.ready !== 'boolean') {
+          return 'invalid-payload';
+        }
+        if (!seat.connected || seat.isBot) return 'seat-not-eligible';
+        if (intent.ready && !isPlayerRole(seat.role)) return 'role-required';
+        seat.ready = intent.ready;
         return;
       }
       default:

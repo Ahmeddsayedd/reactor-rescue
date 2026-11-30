@@ -2,8 +2,6 @@ import { Room } from '@colyseus/core';
 import type { RoomCodes } from './room-codes.ts';
 import { SynchronizedRoomState } from './room-state.ts';
 
-export const REACTOR_RESCUE_ROOM = 'reactor-rescue';
-
 export class ReactorRescueRoom extends Room<{ state: SynchronizedRoomState }> {
   readonly #roomCodes: RoomCodes;
   #code?: string;

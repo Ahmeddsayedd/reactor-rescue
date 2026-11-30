@@ -1,0 +1,61 @@
+import { useState } from 'react';
+import { createInviteLink, readInviteLink } from './invite-link.ts';
+import { createRoomConnection, useRoomConnection } from './room-connection.ts';
+
+function ShareInvite({ link }: { link: string }) {
+  const [message, setMessage] = useState('');
+
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(link);
+      setMessage('Invite link copied.');
+    } catch {
+      setMessage('Select the link and copy it manually.');
+    }
+  }
+
+  return (
+    <div className="invite-share">
+      <label htmlFor="invite-link">Invite link</label>
+      <input id="invite-link" value={link} readOnly onFocus={(event) => event.currentTarget.select()} />
+      <button type="button" onClick={() => void copy()}>Copy invite link</button>
+      <span role="status">{message}</span>
+    </div>
+  );
+}
+
+export function InviteControls({ page }: { page: URL }) {
+  const invite = readInviteLink(page);
+  const [connection] = useState(createRoomConnection);
+  const snapshot = useRoomConnection(connection);
+
+  if (invite.status === 'invalid') {
+    return <div className="invite-controls">
+      <p role="alert">This invite has an invalid room code. Ask the host for a new link.</p>
+      <a href="/">Return to Reactor Rescue</a>
+    </div>;
+  }
+
+  if (snapshot.status === 'connected') {
+    const code = snapshot.state?.roomCode;
+    return <div className="invite-controls">
+      <p role="status">{code ? `Joined room ${code}.` : 'Connected. Waiting for room code.'}</p>
+      {code && <ShareInvite link={createInviteLink(page, code)} />}
+      <button type="button" onClick={() => void connection.leave()}>Leave room</button>
+    </div>;
+  }
+
+  const busy = snapshot.status === 'creating' || snapshot.status === 'joining' || snapshot.status === 'leaving';
+  const invited = invite.status === 'valid';
+  return <div className="invite-controls">
+    {invited && <p>Invitation to room {invite.code}</p>}
+    <button type="button" disabled={busy} onClick={() => void (invited
+      ? connection.joinByCode(invite.code)
+      : connection.create())}>
+      {invited ? 'Join room' : 'Create room'}
+    </button>
+    {busy && <p role="status">{snapshot.status === 'leaving' ? 'Leaving room…' : 'Connecting…'}</p>}
+    {snapshot.status === 'error' && <p role="alert">{snapshot.error}</p>}
+    {invited && <a href="/">Return to Reactor Rescue</a>}
+  </div>;
+}

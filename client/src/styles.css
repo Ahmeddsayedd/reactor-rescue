@@ -56,6 +56,55 @@ h1 span {
   line-height: 1.6;
 }
 
+.invite-controls,
+.invite-share {
+  display: grid;
+  justify-items: start;
+  gap: 0.75rem;
+}
+
+.invite-controls {
+  margin-top: 1.5rem;
+}
+
+.invite-share {
+  width: min(100%, 28rem);
+}
+
+.invite-controls p {
+  margin: 0;
+}
+
+.invite-controls a {
+  color: var(--signal);
+}
+
+.invite-controls :is(button, input) {
+  box-sizing: border-box;
+  border: 1px solid #477980;
+  border-radius: 0.35rem;
+  padding: 0.55rem 0.8rem;
+  font: inherit;
+}
+
+.invite-controls button {
+  color: #0b1018;
+  background: var(--signal);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.invite-controls button:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+
+.invite-controls input {
+  width: 100%;
+  color: inherit;
+  background: #151e2b;
+}
+
 .reactor {
   display: grid;
   place-items: center;

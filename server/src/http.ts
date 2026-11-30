@@ -3,10 +3,10 @@ import { createServer, type RequestListener } from 'node:http';
 import { Server } from '@colyseus/core';
 import { WebSocketTransport } from '@colyseus/ws-transport';
 import { HEALTH_PATH } from '../../shared/src/health.ts';
-import { REACTOR_RESCUE_ROOM, ReactorRescueRoom } from './reactor-rescue-room.ts';
+import { REACTOR_RESCUE_ROOM } from '../../shared/src/multiplayer.ts';
+import { ROOM_CODE_PATH } from '../../shared/src/room-code.ts';
+import { ReactorRescueRoom } from './reactor-rescue-room.ts';
 import { RoomCodes } from './room-codes.ts';
-
-const roomCodePath = '/room-code';
 
 function requestPath(url: string | undefined) {
   return url?.split('?', 1)[0];
@@ -53,7 +53,7 @@ export function createMultiplayerServer() {
       return;
     }
 
-    const query = request.url?.slice(roomCodePath.length);
+    const query = request.url?.slice(ROOM_CODE_PATH.length);
     const result = roomCodes.resolve(new URLSearchParams(query).get('code') ?? '');
     const status = 'roomId' in result ? 200 : result.error === 'invalid-room-code' ? 400 : 404;
     response.writeHead(status, {
@@ -80,7 +80,7 @@ export function createMultiplayerServer() {
       const path = requestPath(request.url);
       if (stopping) {
         response.writeHead(503, { Connection: 'close' }).end();
-      } else if (path === roomCodePath) {
+      } else if (path === ROOM_CODE_PATH) {
         resolveRoomCode(request, response);
       } else if (path?.startsWith('/matchmake/')) {
         matchmaking.call(httpServer, request, response);

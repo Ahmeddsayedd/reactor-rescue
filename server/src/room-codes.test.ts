@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest';
-import { normalizeRoomCode, RoomCodes } from './room-codes.ts';
+import { normalizeRoomCode } from '../../shared/src/room-code.ts';
+import { RoomCodes } from './room-codes.ts';
 
 it('generates distinct six-character codes without ambiguous glyphs', () => {
   const codes = new RoomCodes();

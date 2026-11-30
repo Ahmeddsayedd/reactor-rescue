@@ -1,17 +1,10 @@
 import { randomInt } from 'node:crypto';
+import { normalizeRoomCode, ROOM_CODE_ALPHABET, ROOM_CODE_LENGTH } from '../../shared/src/room-code.ts';
 
-const alphabet = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
-const codeLength = 6;
 const maxAttempts = 32;
-const validInput = new RegExp(`^[${alphabet}${alphabet.toLowerCase()}]{${codeLength}}$`);
-
-export function normalizeRoomCode(input: string) {
-  const trimmed = input.trim();
-  return validInput.test(trimmed) ? trimmed.toUpperCase() : undefined;
-}
 
 function generateRoomCode() {
-  return Array.from({ length: codeLength }, () => alphabet.charAt(randomInt(alphabet.length))).join('');
+  return Array.from({ length: ROOM_CODE_LENGTH }, () => ROOM_CODE_ALPHABET.charAt(randomInt(ROOM_CODE_ALPHABET.length))).join('');
 }
 
 export class RoomCodes {

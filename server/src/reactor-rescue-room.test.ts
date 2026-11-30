@@ -1,9 +1,10 @@
 import { matchMaker } from '@colyseus/core';
 import { expect, it, vi } from 'vitest';
 import { startMultiplayerHarness, waitForRoomState } from '../test/multiplayer-harness.ts';
-import { REACTOR_RESCUE_ROOM, ReactorRescueRoom } from './reactor-rescue-room.ts';
+import { REACTOR_RESCUE_ROOM } from '../../shared/src/multiplayer.ts';
+import { normalizeRoomCode } from '../../shared/src/room-code.ts';
+import { ReactorRescueRoom } from './reactor-rescue-room.ts';
 import type { SynchronizedRoomState } from './room-state.ts';
-import { normalizeRoomCode } from './room-codes.ts';
 
 it('lets separate clients join by a normalized code and expires it on disposal', async () => {
   const harness = await startMultiplayerHarness({});

@@ -29,6 +29,12 @@ The [browser connection adapter](client/src/room-connection.ts) defaults to that
 
 `client/src` contains the browser entry point and styles. `server/src` contains the HTTP server and endpoint tests. `shared/src` contains constants shared by the server and Vite configuration.
 
+## Invite links
+
+Select **Create room**, then **Copy invite link**. Invitations use `/?invite=ABCD23` on the application's current origin and contain only the public six-character room code. Open the link in another browser or tab and select **Join room**. Codes are case-insensitive. The page displays an error for malformed, unknown, or expired invitations. A room's invitation expires when its last connection leaves and the room is disposed.
+
+For a public deployment, serve the built client at the application origin and route `/room-code`, `/matchmake/`, and Colyseus WebSocket requests to the backend. Set `VITE_COLYSEUS_ENDPOINT` at build time if the backend uses a separate origin. The invite URL always uses the frontend origin. Local invitations use the current Vite origin and work wherever that frontend and its configured backend are reachable.
+
 ## Server runtime
 
 | Variable | Default | Accepted values |

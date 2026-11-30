@@ -1,8 +1,12 @@
-import { useState } from 'react';
-import { DEFAULT_CREW_SIZE, type CrewSize } from '../../shared/src/multiplayer.ts';
+import { useRef, useState } from 'react';
+import { DEFAULT_CREW_SIZE, PLAYER_ROLES, type CrewSize, type PlayerRole } from '../../shared/src/multiplayer.ts';
 import { connectionProblem } from './connection-errors.ts';
 import { createInviteLink, readInviteLink } from './invite-link.ts';
 import { createRoomConnection, useRoomConnection } from './room-connection.ts';
+
+const roleLabels: Record<PlayerRole, string> = {
+  engineer: 'Engineer', operator: 'Operator', technician: 'Technician', commander: 'Commander',
+};
 
 function ShareInvite({ link }: { link: string }) {
   const [message, setMessage] = useState('');
@@ -30,7 +34,16 @@ export function InviteControls({ page }: { page: URL }) {
   const invite = readInviteLink(page);
   const [connection] = useState(createRoomConnection);
   const [crewSize, setCrewSize] = useState<CrewSize>(DEFAULT_CREW_SIZE);
+  const nextRoleRequest = useRef(0);
+  const [roleRequestId, setRoleRequestId] = useState<string>();
   const snapshot = useRoomConnection(connection);
+
+  function chooseRole(role: PlayerRole) {
+    const requestId = `role-${++nextRoleRequest.current}`;
+    if (connection.sendAction({ scope: 'lobby', requestId, intent: { kind: 'select-role', role } })) {
+      setRoleRequestId(requestId);
+    }
+  }
 
   if (invite.status === 'invalid') {
     return <div className="invite-controls">
@@ -42,6 +55,8 @@ export function InviteControls({ page }: { page: URL }) {
   if (snapshot.status === 'connected') {
     const state = snapshot.state;
     const code = state?.roomCode;
+    const acknowledgement = snapshot.lastActionAcknowledgement;
+    const rejectedRole = acknowledgement?.result === 'rejected' && acknowledgement.requestId === roleRequestId;
     return <div className="invite-controls">
       <p role="status">{code ? `Joined room ${code}.` : 'Connected. Waiting for room code.'}</p>
       {snapshot.error && <p role="alert">{snapshot.error}</p>}
@@ -49,11 +64,19 @@ export function InviteControls({ page }: { page: URL }) {
         {state.orderedSeatIds.map((seatId) => {
           const seat = state.crew[seatId];
           return seat && <li key={seatId}>
-            <span>{seat.displayName}</span>
+            <span>{seat.displayName}{seat.role && ` · ${roleLabels[seat.role]}`}</span>
             <span>{seat.connected ? 'Connected' : 'Disconnected'}</span>
           </li>;
         })}
       </ul>}
+      {state?.phase === 'lobby' && state.orderedSeatIds.length > 0 && <div className="role-options" role="group" aria-label="Choose a specialty">
+        {PLAYER_ROLES.map((role) => <button key={role} type="button"
+          disabled={Object.values(state.crew).some((seat) => seat.role === role)}
+          onClick={() => chooseRole(role)}>{roleLabels[role]}</button>)}
+      </div>}
+      {rejectedRole && <p role="alert">{acknowledgement.code === 'role-unavailable'
+        ? 'That specialty was taken. Choose another.'
+        : 'Could not change your specialty. Try again in the lobby.'}</p>}
       {code && <ShareInvite link={createInviteLink(page, code)} />}
       <button type="button" onClick={() => void connection.leave()}>Leave room</button>
     </div>;

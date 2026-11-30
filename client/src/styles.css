@@ -93,6 +93,16 @@ h1 span {
   color: #afbed0;
 }
 
+.role-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.invite-controls .role-options button:disabled {
+  cursor: default;
+}
+
 .invite-controls p {
   margin: 0;
 }

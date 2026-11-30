@@ -89,7 +89,11 @@ export function InviteControls({ page }: { page: URL }) {
         <button type="button" aria-describedby="launch-status" disabled={!!hostBlock || !state.lobbyReady}
           onClick={() => sendLobbyIntent({ kind: 'launch-round' })}>Start Round</button>
       </>}
-      {state?.phase === 'active' && <p role="status">Round in progress. The lobby is closed to new players.</p>}
+      {state?.phase === 'active' && <p>
+        Round in progress. The lobby is closed to new players. Time remaining:{' '}
+        {state.durationTicks - state.elapsedTicks} seconds
+      </p>}
+      {state?.phase === 'expired' && <p role="status">Time is up.</p>}
       {rejection && <p role="alert">{rejection === 'role-unavailable'
         ? 'That specialty was taken. Choose another.'
         : rejection === 'role-required'

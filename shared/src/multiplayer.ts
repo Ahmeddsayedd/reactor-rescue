@@ -6,7 +6,7 @@ export const ACTION_MESSAGE = 'action';
 export const ACTION_ACKNOWLEDGEMENT_MESSAGE = 'action-acknowledgement';
 export const YOUR_SEAT_MESSAGE = 'your-seat';
 export const REACTOR_RESCUE_ROOM = 'reactor-rescue';
-export const MULTIPLAYER_PROTOCOL_VERSION = 1;
+export const MULTIPLAYER_PROTOCOL_VERSION = 2;
 
 // Colyseus propagates the numeric code through HTTP matchmaking to the SDK.
 export const PROTOCOL_INCOMPATIBLE_MATCHMAKE_CODE = 409;
@@ -104,5 +104,6 @@ export type RoundSummary = {
 export type RoundState =
   | { phase: 'lobby' }
   | { phase: 'active'; roundId: RoundId }
+  | { phase: 'expired'; roundId: RoundId }
   | { phase: 'summary'; roundId: RoundId; summary: RoundSummary };
 export type RoundPhase = RoundState['phase'];

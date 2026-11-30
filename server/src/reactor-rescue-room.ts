@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { matchMaker, Room, ServerError, type Client } from '@colyseus/core';
+import { matchMaker, Room, ServerError, type Client, type Delayed } from '@colyseus/core';
 import {
   ACTION_ACKNOWLEDGEMENT_MESSAGE, ACTION_MESSAGE, ADMISSION_UNAVAILABLE_MATCHMAKE_CODE,
   DEFAULT_CREW_SIZE, IDENTITY_CLAIM_MATCHMAKE_CODE, INVALID_CAPACITY_MATCHMAKE_CODE, ROOM_FULL_MATCHMAKE_CODE,
@@ -31,6 +31,7 @@ export class ReactorRescueRoom extends Room<{ state: SynchronizedRoomState }> {
   readonly #seatsBySession = new Map<string, string>();
   #nextJoinOrder = 1;
   #code?: string;
+  #roundTimer?: Delayed;
 
   constructor(roomCodes: RoomCodes) {
     super();
@@ -204,6 +205,25 @@ export class ReactorRescueRoom extends Room<{ state: SynchronizedRoomState }> {
     this.state.elapsedTicks = 0;
     this.state.lobbyReady = false;
     this.state.phase = 'active';
+    this.#roundTimer = this.clock.setInterval(() => this.#advanceRound(), 1_000);
+  }
+
+  #advanceRound() {
+    if (!this.#roundTimer || this.state.phase !== 'active') {
+      this.#stopRoundTimer();
+      return;
+    }
+
+    this.state.elapsedTicks++;
+    if (this.state.elapsedTicks === this.state.durationTicks) {
+      this.state.phase = 'expired';
+      this.#stopRoundTimer();
+    }
+  }
+
+  #stopRoundTimer() {
+    this.#roundTimer?.clear();
+    this.#roundTimer = undefined;
   }
 
   async #setCrewSize(client: Client, crewSize: unknown): Promise<ActionRejectionCode | undefined> {
@@ -221,6 +241,7 @@ export class ReactorRescueRoom extends Room<{ state: SynchronizedRoomState }> {
   }
 
   onDispose() {
+    this.#stopRoundTimer();
     this.#seatsBySession.clear();
     if (this.#code) this.#roomCodes.release(this.#code);
   }

@@ -78,6 +78,7 @@ export const ACTION_REJECTION_CODES = [
   'display-name-too-long',
   'identity-claim-not-allowed',
   'invalid-capacity',
+  'invalid-role',
 ] as const;
 export type ActionRejectionCode = typeof ACTION_REJECTION_CODES[number];
 

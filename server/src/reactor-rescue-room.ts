@@ -3,7 +3,7 @@ import { matchMaker, Room, ServerError, type Client } from '@colyseus/core';
 import {
   ACTION_ACKNOWLEDGEMENT_MESSAGE, ACTION_MESSAGE, ADMISSION_UNAVAILABLE_MATCHMAKE_CODE,
   DEFAULT_CREW_SIZE, IDENTITY_CLAIM_MATCHMAKE_CODE, INVALID_CAPACITY_MATCHMAKE_CODE, ROOM_FULL_MATCHMAKE_CODE,
-  MULTIPLAYER_PROTOCOL_VERSION, PROTOCOL_INCOMPATIBLE_MATCHMAKE_CODE,
+  MULTIPLAYER_PROTOCOL_VERSION, PLAYER_ROLES, PROTOCOL_INCOMPATIBLE_MATCHMAKE_CODE,
   type ActionAcknowledgement, type ActionRejectionCode,
 } from '../../shared/src/multiplayer.ts';
 import { validateDisplayName } from './display-name.ts';
@@ -115,6 +115,16 @@ export class ReactorRescueRoom extends Room<{ state: SynchronizedRoomState }> {
       case 'set-crew-size':
         if (!Object.keys(intent).every((key) => key === 'kind' || key === 'crewSize')) return 'invalid-payload';
         return this.#setCrewSize(seatId, intent.crewSize);
+      case 'select-role': {
+        if (!Object.keys(intent).every((key) => key === 'kind' || key === 'role')) return 'invalid-payload';
+        const role = PLAYER_ROLES.find((candidate) => candidate === intent.role);
+        if (!role) return 'invalid-role';
+        if (seat.role === role) return;
+        if ([...this.state.crew.values()].some((occupied) => occupied.role === role)) return 'role-unavailable';
+        seat.role = role;
+        seat.ready = false;
+        return;
+      }
       default:
         return 'invalid-payload';
     }

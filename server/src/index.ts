@@ -1,9 +1,14 @@
+import { fileURLToPath } from 'node:url';
 import { createMultiplayerServer } from './http.ts';
+import { loadProductionClient } from './production-client.ts';
 import { httpOrigin, readServerConfig } from './runtime-config.ts';
 
 async function run() {
   const { host, port } = readServerConfig(process.env);
-  const { httpServer, listen, stop } = createMultiplayerServer();
+  const serveClient = process.argv.includes('--serve-client')
+    ? await loadProductionClient(fileURLToPath(new URL('../../client', import.meta.url)))
+    : undefined;
+  const { httpServer, listen, stop } = createMultiplayerServer(serveClient);
   let stopping = false;
 
   function removeSignalHandlers() {

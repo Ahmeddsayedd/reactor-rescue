@@ -56,7 +56,7 @@ async function reserveReactorSeat(request: Request) {
   }
 }
 
-export function createMultiplayerServer() {
+export function createMultiplayerServer(serveClient?: RequestListener) {
   const httpServer = createServer(handleHttpRequest);
   const roomCodes = new RoomCodes();
   let starting: Promise<void> | undefined;
@@ -114,8 +114,10 @@ export function createMultiplayerServer() {
         resolveRoomCode(request, response);
       } else if (path?.startsWith('/matchmake/')) {
         matchmaking.call(httpServer, request, response);
-      } else {
+      } else if (path === HEALTH_PATH || !serveClient) {
         handleHttpRequest(request, response);
+      } else {
+        serveClient(request, response);
       }
     });
   }

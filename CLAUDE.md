@@ -28,7 +28,7 @@ Use Node.js 24 LTS and its bundled npm on Windows or Linux. Select Node 24 befor
 | `npm ci` | Install exactly from the committed lockfile. CI uses this command. |
 | `npm run dev` | Start Vite and the watched Node HTTP server. Open the URL Vite prints. |
 | `npm run build` | Type-check, bundle the client, and compile the server and shared modules. |
-| `npm start` | Start the compiled HTTP and Colyseus backend after building. Use Vite to serve the browser app in development. |
+| `npm start` | Serve the built browser app and Colyseus backend from one Node listener after building. |
 | `npm run lint` | Run ESLint. |
 | `npm run typecheck` | Run TypeScript checks without emitting files. |
 | `npm test` | Run Vitest once. |

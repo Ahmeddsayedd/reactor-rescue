@@ -4,6 +4,9 @@ import { Server } from '@colyseus/core';
 import { WebSocketTransport } from '@colyseus/ws-transport';
 import { HEALTH_PATH } from '../../shared/src/health.ts';
 import { REACTOR_RESCUE_ROOM, ReactorRescueRoom } from './reactor-rescue-room.ts';
+import { RoomCodes } from './room-codes.ts';
+
+const roomCodePath = '/room-code';
 
 function requestPath(url: string | undefined) {
   return url?.split('?', 1)[0];
@@ -26,6 +29,7 @@ const handleHttpRequest: RequestListener = (request, response) => {
 
 export function createMultiplayerServer() {
   const httpServer = createServer(handleHttpRequest);
+  const roomCodes = new RoomCodes();
   let starting: Promise<void> | undefined;
   let shutdown: Promise<void> | undefined;
   let stopping = false;
@@ -37,7 +41,28 @@ export function createMultiplayerServer() {
     gracefullyShutdown: false,
     greet: false,
   });
-  gameServer.define(REACTOR_RESCUE_ROOM, ReactorRescueRoom);
+  gameServer.define(REACTOR_RESCUE_ROOM, class extends ReactorRescueRoom {
+    constructor() {
+      super(roomCodes);
+    }
+  });
+
+  const resolveRoomCode: RequestListener = (request, response) => {
+    if (request.method !== 'GET') {
+      response.writeHead(405, { Allow: 'GET' }).end();
+      return;
+    }
+
+    const query = request.url?.slice(roomCodePath.length);
+    const result = roomCodes.resolve(new URLSearchParams(query).get('code') ?? '');
+    const status = 'roomId' in result ? 200 : result.error === 'invalid-room-code' ? 400 : 404;
+    response.writeHead(status, {
+      'Access-Control-Allow-Origin': '*',
+      'Cache-Control': 'no-store',
+      'Content-Type': 'application/json; charset=utf-8',
+    });
+    response.end(JSON.stringify(result));
+  };
 
   async function bind(port: number, host: string) {
     await Promise.all([once(httpServer, 'listening'), gameServer.listen(port, host)]);
@@ -52,9 +77,12 @@ export function createMultiplayerServer() {
     httpServer.removeListener('request', matchmaking);
     httpServer.removeListener('request', handleHttpRequest);
     httpServer.on('request', (request, response) => {
+      const path = requestPath(request.url);
       if (stopping) {
         response.writeHead(503, { Connection: 'close' }).end();
-      } else if (requestPath(request.url)?.startsWith('/matchmake/')) {
+      } else if (path === roomCodePath) {
+        resolveRoomCode(request, response);
+      } else if (path?.startsWith('/matchmake/')) {
         matchmaking.call(httpServer, request, response);
       } else {
         handleHttpRequest(request, response);

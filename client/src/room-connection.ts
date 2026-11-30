@@ -2,7 +2,8 @@ import { Client, type Room } from '@colyseus/sdk';
 import { useSyncExternalStore } from 'react';
 import type { SynchronizedRoomState } from '../../server/src/room-state.ts';
 import { DEFAULT_HTTP_PORT } from '../../shared/src/health.ts';
-import { ACTION_MESSAGE, type ActionRequest } from '../../shared/src/multiplayer.ts';
+import { ACTION_MESSAGE, REACTOR_RESCUE_ROOM, type ActionRequest } from '../../shared/src/multiplayer.ts';
+import { ROOM_CODE_PATH } from '../../shared/src/room-code.ts';
 
 type RoomState = ReturnType<SynchronizedRoomState['toJSON']>;
 type RoomSnapshot = Readonly<Omit<RoomState, 'crew'>> & {
@@ -11,6 +12,8 @@ type RoomSnapshot = Readonly<Omit<RoomState, 'crew'>> & {
 type ConnectionSnapshot =
   | { readonly status: 'idle' | 'leaving' }
   | { readonly status: 'joining'; readonly roomId: string }
+  | { readonly status: 'joining'; readonly roomCode: string }
+  | { readonly status: 'creating' }
   | {
     readonly status: 'connected';
     readonly roomId: string;
@@ -20,6 +23,7 @@ type ConnectionSnapshot =
   | { readonly status: 'error'; readonly error: string };
 
 const idle: ConnectionSnapshot = { status: 'idle' };
+type ConnectionTarget = { roomId: string } | { roomCode: string } | 'create';
 
 function defaultEndpoint() {
   return import.meta.env.VITE_COLYSEUS_ENDPOINT?.trim() || (import.meta.env.DEV
@@ -31,12 +35,27 @@ function errorMessage(error: unknown, fallback: string) {
   return error instanceof Error && error.message ? error.message : fallback;
 }
 
+async function resolveInvite(client: Client, roomCode: string, signal: AbortSignal) {
+  const { hostname, port, secure, pathname } = client.settings;
+  const url = new URL(`${pathname}${ROOM_CODE_PATH}`, `${secure ? 'https' : 'http'}://${hostname}:${port}`);
+  url.searchParams.set('code', roomCode);
+  const response = await fetch(url, { signal });
+  const result: { roomId?: string; error?: string } | null = await response.json().catch(() => null);
+  if (response.ok && typeof result?.roomId === 'string') return result.roomId;
+  switch (result?.error) {
+    case 'invalid-room-code': throw new Error('This invite has an invalid room code.');
+    case 'unknown-room-code': throw new Error('No room matches this invite. Ask the host for a new link.');
+    case 'expired-room-code': throw new Error('This invite has expired. Ask the host for a new link.');
+    default: throw new Error('Could not look up the invited room.');
+  }
+}
+
 /** Owns one room. Mounting a React subscriber never initiates a join. */
 export function createRoomConnection(endpoint?: string) {
   const listeners = new Set<() => void>();
   let snapshot: ConnectionSnapshot = idle;
   let active: { room: Room<unknown, SynchronizedRoomState>; detach: () => void } | undefined;
-  let pending: { roomId: string; result: Promise<boolean> } | undefined;
+  let pending: { key: string; result: Promise<boolean>; abort: AbortController } | undefined;
   let leaving: Promise<void> | undefined;
 
   function publish(next: ConnectionSnapshot) {
@@ -74,16 +93,29 @@ export function createRoomConnection(endpoint?: string) {
     publish({ status: 'connected', roomId: room.roomId, state: room.state?.toJSON() });
   }
 
-  function join(roomId: string): Promise<boolean> {
+  function connect(target: ConnectionTarget): Promise<boolean> {
     if (leaving) return Promise.resolve(false);
-    if (active) return Promise.resolve(active.room.roomId === roomId);
-    if (pending) return pending.roomId === roomId ? pending.result : Promise.resolve(false);
+    if (active) {
+      return Promise.resolve(target !== 'create' && ('roomId' in target
+        ? active.room.roomId === target.roomId
+        : active.room.state?.roomCode === target.roomCode));
+    }
+    const key = target === 'create' ? target : 'roomId' in target ? `id:${target.roomId}` : `code:${target.roomCode}`;
+    if (pending) return pending.key === key ? pending.result : Promise.resolve(false);
 
+    const abort = new AbortController();
     const result = Promise.resolve().then(async () => {
       let room: Room<unknown, SynchronizedRoomState> | undefined;
       try {
         if (leaving) return false;
-        room = await new Client(endpoint ?? defaultEndpoint()).joinById<SynchronizedRoomState>(roomId);
+        const client = new Client(endpoint ?? defaultEndpoint());
+        if (target === 'create') {
+          room = await client.create<SynchronizedRoomState>(REACTOR_RESCUE_ROOM);
+        } else {
+          const roomId = 'roomId' in target ? target.roomId : await resolveInvite(client, target.roomCode, abort.signal);
+          if (leaving) return false;
+          room = await client.joinById<SynchronizedRoomState>(roomId);
+        }
         room.reconnection.enabled = false;
         if (leaving) {
           await room.leave();
@@ -106,8 +138,8 @@ export function createRoomConnection(endpoint?: string) {
         pending = undefined;
       }
     });
-    pending = { roomId, result };
-    publish({ status: 'joining', roomId });
+    pending = { key, result, abort };
+    publish(target === 'create' ? { status: 'creating' } : { status: 'joining', ...target });
     return result;
   }
 
@@ -119,6 +151,7 @@ export function createRoomConnection(endpoint?: string) {
     }
     const connection = active;
     const attempt = pending;
+    attempt?.abort.abort();
     active = undefined;
     connection?.detach();
     leaving = Promise.resolve().then(async () => {
@@ -152,7 +185,15 @@ export function createRoomConnection(endpoint?: string) {
     return true;
   }
 
-  return { getSnapshot: () => snapshot, subscribe, join, leave, sendAction };
+  return {
+    getSnapshot: () => snapshot,
+    subscribe,
+    join: (roomId: string) => connect({ roomId }),
+    joinByCode: (roomCode: string) => connect({ roomCode }),
+    create: () => connect('create'),
+    leave,
+    sendAction,
+  };
 }
 
 export function useRoomConnection(connection: ReturnType<typeof createRoomConnection>) {

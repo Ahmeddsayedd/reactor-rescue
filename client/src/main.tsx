@@ -1,5 +1,6 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
+import { InviteControls } from './invite-controls.tsx';
 import './styles.css';
 
 function LandingPage() {
@@ -13,6 +14,7 @@ function LandingPage() {
         <p className="description">
           Work with your crew to keep a failing reactor online.
         </p>
+        <InviteControls page={new URL(window.location.href)} />
       </section>
       <div className="reactor" aria-hidden="true">
         <div className="reactor-ring">

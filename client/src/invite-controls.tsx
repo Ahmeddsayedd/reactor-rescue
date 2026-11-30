@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { connectionProblem } from './connection-errors.ts';
 import { createInviteLink, readInviteLink } from './invite-link.ts';
 import { createRoomConnection, useRoomConnection } from './room-connection.ts';
 
@@ -31,7 +32,7 @@ export function InviteControls({ page }: { page: URL }) {
 
   if (invite.status === 'invalid') {
     return <div className="invite-controls">
-      <p role="alert">This invite has an invalid room code. Ask the host for a new link.</p>
+      <p role="alert">{connectionProblem('invalid-room-code').error}</p>
       <a href="/">Return to Reactor Rescue</a>
     </div>;
   }
@@ -40,6 +41,7 @@ export function InviteControls({ page }: { page: URL }) {
     const code = snapshot.state?.roomCode;
     return <div className="invite-controls">
       <p role="status">{code ? `Joined room ${code}.` : 'Connected. Waiting for room code.'}</p>
+      {snapshot.error && <p role="alert">{snapshot.error}</p>}
       {code && <ShareInvite link={createInviteLink(page, code)} />}
       <button type="button" onClick={() => void connection.leave()}>Leave room</button>
     </div>;

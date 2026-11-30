@@ -48,11 +48,13 @@ it('joins the invited production room through an independent connection and repo
     await host.leave();
     await vi.waitFor(async () => {
       expect(await guest.joinByCode(invite.code)).toBe(false);
-      expect(guest.getSnapshot()).toMatchObject({ status: 'error', error: expect.stringContaining('expired') });
+      expect(guest.getSnapshot()).toMatchObject({ status: 'error', errorCode: 'room-unavailable', error: expect.stringContaining('expired') });
     });
     const unknown = ['AAAAAA', 'BBBBBB', 'CCCCCC'].find((code) => code !== invite.code && code !== otherSnapshot.state?.roomCode)!;
     expect(await guest.joinByCode(unknown)).toBe(false);
-    expect(guest.getSnapshot()).toMatchObject({ status: 'error', error: expect.stringContaining('No room matches') });
+    expect(guest.getSnapshot()).toMatchObject({ status: 'error', errorCode: 'room-unavailable', error: expect.stringContaining('No room matches') });
+    expect(await guest.joinByCode('OO0000')).toBe(false);
+    expect(guest.getSnapshot()).toMatchObject({ status: 'error', errorCode: 'invalid-room-code' });
   } finally {
     try {
       await Promise.all([guest.leave(), host.leave(), other.leave()]);

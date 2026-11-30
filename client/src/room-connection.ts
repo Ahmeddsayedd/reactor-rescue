@@ -2,8 +2,9 @@ import { Client, type Room } from '@colyseus/sdk';
 import { useSyncExternalStore } from 'react';
 import type { SynchronizedRoomState } from '../../server/src/room-state.ts';
 import { DEFAULT_HTTP_PORT } from '../../shared/src/health.ts';
-import { ACTION_MESSAGE, REACTOR_RESCUE_ROOM, type ActionRequest } from '../../shared/src/multiplayer.ts';
+import { ACTION_MESSAGE, MULTIPLAYER_PROTOCOL_VERSION, REACTOR_RESCUE_ROOM, type ActionRequest, type ConnectionErrorCode } from '../../shared/src/multiplayer.ts';
 import { ROOM_CODE_PATH } from '../../shared/src/room-code.ts';
+import { classifyConnectionCode, ConnectionFailure, connectionProblem, describeConnectionFailure } from './connection-errors.ts';
 
 type RoomState = ReturnType<SynchronizedRoomState['toJSON']>;
 type RoomSnapshot = Readonly<Omit<RoomState, 'crew'>> & {
@@ -19,8 +20,9 @@ type ConnectionSnapshot =
     readonly roomId: string;
     readonly state: RoomSnapshot | undefined;
     readonly error?: string;
+    readonly errorCode?: ConnectionErrorCode;
   }
-  | { readonly status: 'error'; readonly error: string };
+  | { readonly status: 'error'; readonly error: string; readonly errorCode: ConnectionErrorCode };
 
 const idle: ConnectionSnapshot = { status: 'idle' };
 type ConnectionTarget = { roomId: string } | { roomCode: string } | 'create';
@@ -31,22 +33,18 @@ function defaultEndpoint() {
     : globalThis.location.origin);
 }
 
-function errorMessage(error: unknown, fallback: string) {
-  return error instanceof Error && error.message ? error.message : fallback;
-}
-
 async function resolveInvite(client: Client, roomCode: string, signal: AbortSignal) {
   const { hostname, port, secure, pathname } = client.settings;
   const url = new URL(`${pathname}${ROOM_CODE_PATH}`, `${secure ? 'https' : 'http'}://${hostname}:${port}`);
   url.searchParams.set('code', roomCode);
-  const response = await fetch(url, { signal });
+  const response = await fetch(url, { signal }).catch(() => { throw new ConnectionFailure('network-unavailable'); });
   const result: { roomId?: string; error?: string } | null = await response.json().catch(() => null);
   if (response.ok && typeof result?.roomId === 'string') return result.roomId;
   switch (result?.error) {
-    case 'invalid-room-code': throw new Error('This invite has an invalid room code.');
-    case 'unknown-room-code': throw new Error('No room matches this invite. Ask the host for a new link.');
-    case 'expired-room-code': throw new Error('This invite has expired. Ask the host for a new link.');
-    default: throw new Error('Could not look up the invited room.');
+    case 'invalid-room-code': throw new ConnectionFailure('invalid-room-code');
+    case 'unknown-room-code': throw new ConnectionFailure('room-unavailable', 'No room matches this invite. Ask the host for a new link.');
+    case 'expired-room-code': throw new ConnectionFailure('room-unavailable', 'This invite has expired. Ask the host for a new link.');
+    default: throw new ConnectionFailure(classifyConnectionCode(response.status));
   }
 }
 
@@ -71,16 +69,16 @@ export function createRoomConnection(endpoint?: string) {
         publish({ ...snapshot, state: state.toJSON() });
       }
     };
-    const onError = (_code: number, message?: string) => {
+    const onError = (code: number) => {
       if (active?.room === room && snapshot.status === 'connected') {
-        publish({ ...snapshot, error: message || 'The room reported an error.' });
+        publish({ ...snapshot, ...connectionProblem(classifyConnectionCode(code)) });
       }
     };
-    const onLeave = (_code: number, reason?: string) => {
+    const onLeave = (code: number) => {
       if (active?.room !== room) return;
       active.detach();
       active = undefined;
-      publish({ status: 'error', error: reason || 'The room connection closed.' });
+      publish({ status: 'error', ...connectionProblem(classifyConnectionCode(code)) });
     };
     active = { room, detach: () => {
       room.onStateChange.remove(onState);
@@ -109,19 +107,20 @@ export function createRoomConnection(endpoint?: string) {
       try {
         if (leaving) return false;
         const client = new Client(endpoint ?? defaultEndpoint());
+        const options = { protocolVersion: MULTIPLAYER_PROTOCOL_VERSION };
         if (target === 'create') {
-          room = await client.create<SynchronizedRoomState>(REACTOR_RESCUE_ROOM);
+          room = await client.create<SynchronizedRoomState>(REACTOR_RESCUE_ROOM, options);
         } else {
           const roomId = 'roomId' in target ? target.roomId : await resolveInvite(client, target.roomCode, abort.signal);
           if (leaving) return false;
-          room = await client.joinById<SynchronizedRoomState>(roomId);
+          room = await client.joinById<SynchronizedRoomState>(roomId, options);
         }
         room.reconnection.enabled = false;
         if (leaving) {
           await room.leave();
           return false;
         }
-        if (!room.connection.isOpen) throw new Error('The room closed during connection.');
+        if (!room.connection.isOpen) throw new ConnectionFailure('network-unavailable');
         attach(room);
         return true;
       } catch (error) {
@@ -131,7 +130,7 @@ export function createRoomConnection(endpoint?: string) {
         }
         if (room?.connection.isOpen) room.connection.close();
         if (!leaving || room) {
-          publish({ status: 'error', error: errorMessage(error, 'Could not connect to the room.') });
+          publish({ status: 'error', ...describeConnectionFailure(error) });
         }
         return false;
       } finally {
@@ -161,7 +160,7 @@ export function createRoomConnection(endpoint?: string) {
         if (snapshot.status === 'leaving') publish(idle);
       } catch (error) {
         if (connection?.room.connection.isOpen) connection.room.connection.close();
-        publish({ status: 'error', error: errorMessage(error, 'Could not leave the room.') });
+        publish({ status: 'error', ...describeConnectionFailure(error) });
       } finally {
         leaving = undefined;
       }

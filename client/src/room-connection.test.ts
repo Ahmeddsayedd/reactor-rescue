@@ -108,7 +108,7 @@ it('handles subscription replay and closes the room after the final unsubscribe'
 
 it('reports a failed join and can retry successfully', async () => {
   expect(await connection.join('missing-room')).toBe(false);
-  expect(connection.getSnapshot()).toEqual({ status: 'error', error: expect.any(String) });
+  expect(connection.getSnapshot()).toEqual({ status: 'error', errorCode: 'room-unavailable', error: expect.any(String) });
   expect(await connection.join(owner.roomId)).toBe(true);
   expect(connection.getSnapshot().status).toBe('connected');
 });
@@ -163,7 +163,7 @@ it('reports a server-driven disconnect and stops delivering room patches', async
   const peer = serverRoom.clients.find((client) => client.sessionId !== owner.sessionId);
   if (!peer) throw new Error('Expected the adapter to have a server-side connection');
   peer.leave();
-  await vi.waitFor(() => expect(connection.getSnapshot()).toEqual({ status: 'error', error: expect.any(String) }));
+  await vi.waitFor(() => expect(connection.getSnapshot()).toEqual({ status: 'error', errorCode: 'network-unavailable', error: expect.any(String) }));
   const disconnected = connection.getSnapshot();
   serverRoom.state.energy = 43;
   expect(connection.getSnapshot()).toBe(disconnected);

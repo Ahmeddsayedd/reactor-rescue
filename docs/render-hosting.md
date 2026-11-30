@@ -17,6 +17,14 @@ The [Blueprint](../render.yaml) specifies one Free instance with automatic appli
 2. Create a two-seat room and copy its invite link. Open the link in a second browser and join. Verify both browsers see the same roster. In the network inspector, confirm that room-code lookup uses HTTPS on the same origin and both WebSocket upgrades return 101 on WSS.
 3. Keep the two connections open for at least 20 minutes during an active test session. Verify later changes to roles or readiness still propagate over the same connections, then launch the round. Record the service URL, deploy commit, one-instance setting, test duration, and results in issue #97. Account authorization, provisioning, and this live check are owner-operated.
 
+## Public transport preview
+
+The owner reported the initial Render Free deployment at revision `b7c15a0`. The public origin is [reactor-rescue.onrender.com](https://reactor-rescue.onrender.com).
+
+On November 30, 2026, the public HTTPS health endpoint returned HTTP 200 with `{"status":"ok"}`. Two independent Colyseus SDK clients ran outside the Render instance. The first created a two-seat lobby and obtained the room code from synchronized state. The second resolved that code over HTTPS and joined the same room ID. Both open sockets used WSS on the public host, and both clients observed the same two-seat roster and the Engineer role update.
+
+The SDK leave handshake stalled during the smoke test. Both sockets were closed directly with reconnection disabled. A follow-up lookup returned HTTP 404 with `expired-room-code`, confirming room disposal. This preview check covered connection, synchronization, and cleanup. The sustained-session check above is a separate procedure.
+
 ## Free plan limits
 
 - As of November 30, 2026, Free web compute costs **$0/month** and includes 512 MB RAM. Render allows only one instance on Free. This suits playtests with in-memory rooms. [Pricing](https://render.com/pricing) · [Free services](https://render.com/docs/free)

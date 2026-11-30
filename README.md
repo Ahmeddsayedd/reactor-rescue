@@ -31,6 +31,10 @@ The [browser connection adapter](client/src/room-connection.ts) defaults to that
 
 ## Invite links
 
+The [public multiplayer preview](https://reactor-rescue.onrender.com) launched on Render Free at revision `b7c15a0`. On November 30, 2026, HTTPS `GET /health` returned HTTP 200 and `{"status":"ok"}`. One Colyseus SDK client created a room and a second joined by code. Both connected over WSS and received the same roster and role update. The test room's code expired after both clients disconnected. See [hosted verification](docs/render-hosting.md#public-transport-preview).
+
+Render Free can spin down after 15 idle minutes. Allow about a minute for the first request to wake the service. Restarts and spin-downs clear active rooms and invite codes. [Render Free plan](https://render.com/docs/free)
+
 Choose a **Crew size** of two, three, or four, then select **Create room** and **Copy invite link**. Invitations use `/?invite=ABCD23` on the application's current origin and contain only the public six-character room code. Open the link in another browser or tab and select **Join room**. Codes are case-insensitive. A full room or a room with an active round rejects new players. A room's invitation expires when its last connection leaves and the room is disposed.
 
 The invite URL uses the page origin. In development, invitations use the Vite origin. In production, the page, room-code lookup, matchmaking, and WebSockets share the Node server's origin.

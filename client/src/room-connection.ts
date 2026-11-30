@@ -2,7 +2,10 @@ import { Client, type Room } from '@colyseus/sdk';
 import { useSyncExternalStore } from 'react';
 import type { SynchronizedRoomState } from '../../server/src/room-state.ts';
 import { DEFAULT_HTTP_PORT } from '../../shared/src/health.ts';
-import { ACTION_MESSAGE, MULTIPLAYER_PROTOCOL_VERSION, REACTOR_RESCUE_ROOM, type ActionRequest, type ConnectionErrorCode } from '../../shared/src/multiplayer.ts';
+import {
+  ACTION_ACKNOWLEDGEMENT_MESSAGE, ACTION_MESSAGE, MULTIPLAYER_PROTOCOL_VERSION, REACTOR_RESCUE_ROOM,
+  type ActionAcknowledgement, type ActionRequest, type ConnectionErrorCode,
+} from '../../shared/src/multiplayer.ts';
 import { ROOM_CODE_PATH } from '../../shared/src/room-code.ts';
 import { classifyConnectionCode, ConnectionFailure, connectionProblem, describeConnectionFailure } from './connection-errors.ts';
 
@@ -19,6 +22,7 @@ type ConnectionSnapshot =
     readonly status: 'connected';
     readonly roomId: string;
     readonly state: RoomSnapshot | undefined;
+    readonly lastActionAcknowledgement?: Readonly<ActionAcknowledgement>;
     readonly error?: string;
     readonly errorCode?: ConnectionErrorCode;
   }
@@ -80,7 +84,13 @@ export function createRoomConnection(endpoint?: string) {
       active = undefined;
       publish({ status: 'error', ...connectionProblem(classifyConnectionCode(code)) });
     };
+    const removeAcknowledgement = room.onMessage<ActionAcknowledgement>(ACTION_ACKNOWLEDGEMENT_MESSAGE, (acknowledgement) => {
+      if (active?.room === room && snapshot.status === 'connected') {
+        publish({ ...snapshot, lastActionAcknowledgement: acknowledgement });
+      }
+    });
     active = { room, detach: () => {
+      removeAcknowledgement();
       room.onStateChange.remove(onState);
       room.onError.remove(onError);
       room.onLeave.remove(onLeave);

@@ -15,7 +15,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 function hasIdentityClaim(value: Record<string, unknown>) {
-  return ['playerId', 'seatId', 'sessionId', 'reconnectionToken'].some((key) => Object.hasOwn(value, key));
+  return ['playerId', 'seatId', 'hostSeatId', 'sessionId', 'reconnectionToken'].some((key) => Object.hasOwn(value, key));
 }
 
 function isCrewSize(value: unknown) {
@@ -73,6 +73,31 @@ export class ReactorRescueRoom extends Room<{ state: SynchronizedRoomState }> {
     this.state.lobbyReady = this.isLobbyReady();
   }
 
+  isHost(client: Client) {
+    const seatId = this.#connectedHumanSeatId(client);
+    return seatId !== undefined && seatId === this.state.hostSeatId && this.clients.includes(client);
+  }
+
+  #connectedHumanSeatId(client: Client) {
+    const seatId = this.#seatsBySession.get(client.sessionId);
+    const seat = seatId && this.state.crew.get(seatId);
+    return seat && seat.connected && !seat.isBot ? seatId : undefined;
+  }
+
+  #selectHost() {
+    let nextHost: string | undefined;
+    let earliestOrder = Number.POSITIVE_INFINITY;
+    for (const client of this.clients) {
+      const seatId = this.#connectedHumanSeatId(client);
+      const order = seatId ? this.state.crew.get(seatId)?.joinOrder : undefined;
+      if (order !== undefined && order < earliestOrder) {
+        earliestOrder = order;
+        nextHost = seatId;
+      }
+    }
+    this.state.hostSeatId = nextHost;
+  }
+
   onJoin(client: Client) {
     // A round can start after matchmaking has issued a seat reservation.
     if (this.state.phase !== 'lobby') throw new ServerError(ADMISSION_UNAVAILABLE_MATCHMAKE_CODE, 'admission-unavailable');
@@ -85,15 +110,16 @@ export class ReactorRescueRoom extends Room<{ state: SynchronizedRoomState }> {
     this.#seatsBySession.set(client.sessionId, seatId);
     this.state.crew.set(seatId, player);
     this.state.lobbyReady = false;
-    this.state.hostSeatId ??= seatId;
+    if (this.state.hostSeatId === undefined) this.#selectHost();
   }
 
   onLeave(client: Client) {
+    // This is a final departure. A future reconnect hold should keep the seat and host ID.
     const seatId = this.#seatsBySession.get(client.sessionId);
     if (!seatId) return;
     this.#seatsBySession.delete(client.sessionId);
     this.state.crew.delete(seatId);
-    if (this.state.hostSeatId === seatId) this.state.hostSeatId = this.state.crew.keys().next().value;
+    if (this.state.hostSeatId === seatId) this.#selectHost();
   }
 
   async #handleLobbyAction(client: Client, message: unknown) {
@@ -129,7 +155,7 @@ export class ReactorRescueRoom extends Room<{ state: SynchronizedRoomState }> {
       }
       case 'set-crew-size':
         if (!Object.keys(intent).every((key) => key === 'kind' || key === 'crewSize')) return 'invalid-payload';
-        return this.#setCrewSize(seatId, intent.crewSize);
+        return this.#setCrewSize(client, intent.crewSize);
       case 'select-role': {
         if (!Object.keys(intent).every((key) => key === 'kind' || key === 'role')) return 'invalid-payload';
         const { role } = intent;
@@ -154,13 +180,13 @@ export class ReactorRescueRoom extends Room<{ state: SynchronizedRoomState }> {
     }
   }
 
-  async #setCrewSize(seatId: string, crewSize: unknown): Promise<ActionRejectionCode | undefined> {
-    if (this.state.hostSeatId !== seatId) return 'host-required';
+  async #setCrewSize(client: Client, crewSize: unknown): Promise<ActionRejectionCode | undefined> {
+    if (!this.isHost(client)) return 'host-required';
     if (!isCrewSize(crewSize)) return 'invalid-capacity';
 
     // The local matchmaking listing counts live clients and in-flight reservations.
     const listing = await matchMaker.driver.findOne({ roomId: this.roomId });
-    if (!listing || this.state.hostSeatId !== seatId) return 'host-required';
+    if (!listing || !this.isHost(client)) return 'host-required';
     if (this.state.phase !== 'lobby') return 'wrong-phase';
     if (crewSize < listing.clients) return 'capacity-below-occupancy';
 

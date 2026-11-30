@@ -65,7 +65,7 @@ export function InviteControls({ page }: { page: URL }) {
         {state.orderedSeatIds.map((seatId) => {
           const seat = state.crew[seatId];
           return seat && <li key={seatId}>
-            <span>{seat.displayName}{seat.role && ` · ${roleLabels[seat.role]}`}</span>
+            <span>{seat.displayName}{seatId === state.hostSeatId && ' · Host'}{seat.role && ` · ${roleLabels[seat.role]}`}</span>
             <span>{seat.connected ? `Connected · ${seat.ready ? 'Ready' : 'Not ready'}` : 'Disconnected'}</span>
           </li>;
         })}

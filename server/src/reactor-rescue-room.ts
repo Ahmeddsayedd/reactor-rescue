@@ -3,7 +3,7 @@ import { matchMaker, Room, ServerError, type Client } from '@colyseus/core';
 import {
   ACTION_ACKNOWLEDGEMENT_MESSAGE, ACTION_MESSAGE, ADMISSION_UNAVAILABLE_MATCHMAKE_CODE,
   DEFAULT_CREW_SIZE, IDENTITY_CLAIM_MATCHMAKE_CODE, INVALID_CAPACITY_MATCHMAKE_CODE, ROOM_FULL_MATCHMAKE_CODE,
-  MULTIPLAYER_PROTOCOL_VERSION, PLAYER_ROLES, PROTOCOL_INCOMPATIBLE_MATCHMAKE_CODE,
+  MULTIPLAYER_PROTOCOL_VERSION, PLAYER_ROLES, PROTOCOL_INCOMPATIBLE_MATCHMAKE_CODE, YOUR_SEAT_MESSAGE,
   type ActionAcknowledgement, type ActionRejectionCode, type PlayerRole,
 } from '../../shared/src/multiplayer.ts';
 import { validateDisplayName } from './display-name.ts';
@@ -98,7 +98,7 @@ export class ReactorRescueRoom extends Room<{ state: SynchronizedRoomState }> {
     this.state.hostSeatId = nextHost;
   }
 
-  onJoin(client: Client) {
+  onJoin(client: Client, options: unknown) {
     // A round can start after matchmaking has issued a seat reservation.
     if (this.state.phase !== 'lobby') throw new ServerError(ADMISSION_UNAVAILABLE_MATCHMAKE_CODE, 'admission-unavailable');
     if (this.#seatsBySession.has(client.sessionId)) return;
@@ -111,6 +111,7 @@ export class ReactorRescueRoom extends Room<{ state: SynchronizedRoomState }> {
     this.state.crew.set(seatId, player);
     this.state.lobbyReady = false;
     if (this.state.hostSeatId === undefined) this.#selectHost();
+    if (isRecord(options) && options.includeSeatId === true) client.send(YOUR_SEAT_MESSAGE, seatId);
   }
 
   onLeave(client: Client) {
@@ -175,9 +176,34 @@ export class ReactorRescueRoom extends Room<{ state: SynchronizedRoomState }> {
         seat.ready = intent.ready;
         return;
       }
+      case 'launch-round':
+        if (!Object.keys(intent).every((key) => key === 'kind')) return 'invalid-payload';
+        return this.#launchRound(client);
       default:
         return 'invalid-payload';
     }
+  }
+
+  #launchRound(client: Client): ActionRejectionCode | undefined {
+    if (!this.isHost(client)) return 'host-required';
+    if (!this.isLobbyReady()) return 'lobby-not-ready';
+    const { crewSize, crew } = this.state;
+    if (!isCrewSize(crewSize)) return 'invalid-capacity';
+    if (crew.size > crewSize) return 'capacity-below-occupancy';
+
+    const specialties = new Set<PlayerRole>();
+    for (const seat of crew.values()) {
+      if (seat.role === undefined) continue;
+      if (!isPlayerRole(seat.role)) return 'invalid-role';
+      if (specialties.has(seat.role)) return 'role-unavailable';
+      specialties.add(seat.role);
+    }
+
+    // Keep validation and the phase change synchronous. The phase gates both launch and admission.
+    this.state.roundId = randomUUID();
+    this.state.elapsedTicks = 0;
+    this.state.lobbyReady = false;
+    this.state.phase = 'active';
   }
 
   async #setCrewSize(client: Client, crewSize: unknown): Promise<ActionRejectionCode | undefined> {

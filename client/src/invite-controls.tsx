@@ -58,6 +58,8 @@ export function InviteControls({ page }: { page: URL }) {
     const acknowledgement = snapshot.lastActionAcknowledgement;
     const rejection = acknowledgement?.result === 'rejected' && acknowledgement.requestId === lobbyRequestId
       ? acknowledgement.code : undefined;
+    const hostBlock = !snapshot.seatId ? 'Waiting to confirm your seat.'
+      : snapshot.seatId !== state?.hostSeatId ? 'Only the host can start the round.' : undefined;
     return <div className="invite-controls">
       <p role="status">{code ? `Joined room ${code}.` : 'Connected. Waiting for room code.'}</p>
       {snapshot.error && <p role="alert">{snapshot.error}</p>}
@@ -80,14 +82,22 @@ export function InviteControls({ page }: { page: URL }) {
           <button type="button" onClick={() => sendLobbyIntent({ kind: 'set-ready', ready: true })}>Mark ready</button>
           <button type="button" onClick={() => sendLobbyIntent({ kind: 'set-ready', ready: false })}>Mark not ready</button>
         </div>
-        <p role="status">{state.lobbyReady ? 'All human players are ready.' : 'Waiting for all human players to be ready.'}</p>
+        <p id="launch-status" role="status">
+          {state.lobbyReady ? 'All human players are ready.' : 'Waiting for all human players to choose a specialty and mark ready.'}
+          {hostBlock && ` ${hostBlock}`}
+        </p>
+        <button type="button" aria-describedby="launch-status" disabled={!!hostBlock || !state.lobbyReady}
+          onClick={() => sendLobbyIntent({ kind: 'launch-round' })}>Start Round</button>
       </>}
+      {state?.phase === 'active' && <p role="status">Round in progress. The lobby is closed to new players.</p>}
       {rejection && <p role="alert">{rejection === 'role-unavailable'
         ? 'That specialty was taken. Choose another.'
         : rejection === 'role-required'
           ? 'Choose a specialty before marking yourself ready.'
-          : 'Could not update your lobby settings. Try again in the lobby.'}</p>}
-      {code && <ShareInvite link={createInviteLink(page, code)} />}
+          : rejection === 'host-required' ? 'Only the host can start the round.'
+            : rejection === 'lobby-not-ready' ? 'Every human player must choose a specialty and mark ready.'
+              : 'Could not update your lobby settings. Try again in the lobby.'}</p>}
+      {code && state?.phase === 'lobby' && <ShareInvite link={createInviteLink(page, code)} />}
       <button type="button" onClick={() => void connection.leave()}>Leave room</button>
     </div>;
   }

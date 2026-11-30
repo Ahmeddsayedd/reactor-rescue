@@ -3,7 +3,7 @@ import { useSyncExternalStore } from 'react';
 import type { SynchronizedRoomState } from '../../server/src/room-state.ts';
 import { DEFAULT_HTTP_PORT } from '../../shared/src/health.ts';
 import {
-  ACTION_ACKNOWLEDGEMENT_MESSAGE, ACTION_MESSAGE, MULTIPLAYER_PROTOCOL_VERSION, REACTOR_RESCUE_ROOM,
+  ACTION_ACKNOWLEDGEMENT_MESSAGE, ACTION_MESSAGE, MULTIPLAYER_PROTOCOL_VERSION, REACTOR_RESCUE_ROOM, YOUR_SEAT_MESSAGE,
   type ActionAcknowledgement, type ActionRequest, type ConnectionErrorCode, type CrewSize,
 } from '../../shared/src/multiplayer.ts';
 import { ROOM_CODE_PATH } from '../../shared/src/room-code.ts';
@@ -22,6 +22,7 @@ type ConnectionSnapshot =
   | {
     readonly status: 'connected';
     readonly roomId: string;
+    readonly seatId?: string;
     readonly state: RoomSnapshot | undefined;
     readonly lastActionAcknowledgement?: Readonly<ActionAcknowledgement>;
     readonly error?: string;
@@ -101,8 +102,12 @@ export function createRoomConnection(endpoint?: string) {
         publish({ ...snapshot, lastActionAcknowledgement: acknowledgement });
       }
     });
+    const removeSeatIdentity = room.onMessage<string>(YOUR_SEAT_MESSAGE, (seatId) => {
+      if (active?.room === room && snapshot.status === 'connected') publish({ ...snapshot, seatId });
+    });
     active = { room, detach: () => {
       removeAcknowledgement();
+      removeSeatIdentity();
       room.onStateChange.remove(onState);
       room.onError.remove(onError);
       room.onLeave.remove(onLeave);
@@ -129,7 +134,7 @@ export function createRoomConnection(endpoint?: string) {
       try {
         if (leaving) return false;
         const client = new Client(endpoint ?? defaultEndpoint());
-        const options = { protocolVersion: MULTIPLAYER_PROTOCOL_VERSION };
+        const options = { protocolVersion: MULTIPLAYER_PROTOCOL_VERSION, includeSeatId: true };
         if ('create' in target) {
           room = await client.create<SynchronizedRoomState>(REACTOR_RESCUE_ROOM, { ...options, crewSize: target.crewSize });
         } else {

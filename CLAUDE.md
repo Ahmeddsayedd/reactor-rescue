@@ -4,17 +4,23 @@ This file is the single source of repository-specific working instructions for A
 
 ## Repository layout
 
-- `client/src/` contains the React landing page and styles. Root `index.html` is the browser entry point, and `vite.config.ts` configures the client build and proxies `/health` in development.
-- `server/src/` owns HTTP handling and process startup. `http.ts` shares one listener between `GET /health` and Colyseus and owns shutdown. `runtime-config.ts` validates `HOST` and `PORT`, and `index.ts` handles SIGINT and SIGTERM. The default bind is loopback. See [runtime configuration](README.md#server-runtime).
-- `shared/src/` holds code that can be shared across application boundaries. `health.ts` defines the health route and default port used by the server and Vite. Keep browser-specific code in the client and Node-specific code in the server.
+- [client/src/main.tsx](client/src/main.tsx) mounts the React app, and [invite-controls.tsx](client/src/invite-controls.tsx) renders the room flow and lobby. Root `index.html` is the browser entry point, and `vite.config.ts` configures the client build and proxies `/health` in development.
+- [server/src/index.ts](server/src/index.ts) starts the server and handles SIGINT and SIGTERM. [server/src/http.ts](server/src/http.ts) registers the production room and owns the shared HTTP and Colyseus listener and its shutdown.
+- [shared/src/](shared/src/) contains the multiplayer wire contract, room-code helpers, and health route and port defaults. Keep browser-specific code in the client and Node-specific code in the server.
 - Root `package.json` and `package-lock.json` define a single npm project. The TypeScript configurations define strict checking and server emit, `eslint.config.js` configures linting, and `.nvmrc` identifies the supported Node major. `dist/` contains generated client, server, and shared output.
 - `.github/workflows/ci.yml`, `.github/workflows/security.yml`, and `.github/workflows/guardrails.yml` define project validation, security, and commit checks. `README.md` covers local setup and [branch-protection.md](docs/branch-protection.md) documents the active ruleset and read-only verification.
 
-The current application has a landing page, an HTTP health endpoint, and a Colyseus transport. Game rooms, gameplay rules, and bots are planned functionality.
+## Multiplayer development
+
+- **Room lifecycle.** One Node process owns the in-memory `reactor-rescue` rooms. [reactor-rescue-room.ts](server/src/reactor-rescue-room.ts) creates a lobby and assigns each admitted connection distinct public player and seat IDs and a stable join order. The first human is host. Leave and disconnect remove the seat immediately, and the earliest remaining connected human inherits host authority when the host departs. Empty rooms are disposed. [room-codes.ts](server/src/room-codes.ts) expires their six-character codes and prevents reuse until process restart. Invite joins resolve the public code via `GET /room-code?code=...` and then use the SDK's `joinById` for admission.
+- **Protocol and authority.** [multiplayer.ts](shared/src/multiplayer.ts) defines room and message names, matchmaking errors, typed intents and acknowledgements, and the protocol version. Create and join require an exact `protocolVersion` before a seat can be reserved. Bump the shared version for incompatible wire changes and deploy both sides together. The server owns the public [room schema](server/src/room-state.ts) and derives the actor and host privileges from the connection's private seat mapping. Clients render synchronized state and submit intents. Matchmaking and lobby actions reject client-supplied identity claims.
+- **Lobby actions.** Send typed requests on `action` and correlate `action-acknowledgement` replies using the request ID. Humans use `set-display-name`, `select-role`, and `set-ready` for their own seats. Marking ready requires a specialty, and changing specialty clears readiness. The host uses `set-crew-size` to choose two, three, or four seats, with a default of four. Capacity must cover connected players and pending reservations. The host alone can send `launch-round` once every human seat is connected, assigned a specialty, and ready. Launch allocates a fresh round ID, switches to active at tick zero, and blocks further admissions, including outstanding reservations. Empty seats stay empty. Bot filling, reconnect holds, reactor ticks, and replay are planned. See [game architecture](docs/game-architecture.md) for rule design.
+- **Browser adapter.** Create one adapter per room-flow owner with [createRoomConnection](client/src/room-connection.ts) and subscribe with `useRoomConnection`. Use `create(crewSize)`, `join(roomId)`, or `joinByCode(roomCode)` to connect, `sendAction(request)` to submit intent, and `leave()` to exit. The adapter supplies the protocol version, exposes connection errors and snapshots with `orderedSeatIds`, and uses the targeted `your-seat` message to identify the local seat. The last subscriber's cleanup releases the room. [invite-link.ts](client/src/invite-link.ts) builds frontend links using the public room code.
+- **Runtime.** [runtime-config.ts](server/src/runtime-config.ts) validates `HOST` and `PORT`, which default to `127.0.0.1` and `3000`. Use a fixed port with Vite or a proxy. Port `0` is supported for direct backend testing. The adapter connects directly to the default backend in Vite development and uses the page origin in production. Set `VITE_COLYSEUS_ENDPOINT` for a different endpoint, including when a custom development port changes the browser's backend address. See [runtime configuration](README.md#server-runtime) and [invite deployment routing](README.md#invite-links).
 
 ## Commands
 
-Use Node.js 24 LTS and its bundled npm on Windows or Linux. Select Node 24 before installing or running checks, using `.nvmrc` if your version manager supports it. Verify the active runtime with `node --version`. Run commands from the repository root. The npm scripts work in PowerShell and Linux shells. Keep scripts portable and avoid Unix-only shell commands, environment assignment syntax, and machine-specific paths.
+Use Node.js 24 LTS and its bundled npm on Windows or Linux. Select Node 24 before installing or running checks, using `.nvmrc` if your version manager supports it. Verify the active runtime with `node --version`. Run commands from the repository root. If PowerShell blocks `npm.ps1`, use `npm.cmd` with the same arguments. Keep scripts portable and avoid Unix-only shell commands, environment assignment syntax, and machine-specific paths.
 
 | Command | Purpose |
 | --- | --- |
@@ -22,7 +28,7 @@ Use Node.js 24 LTS and its bundled npm on Windows or Linux. Select Node 24 befor
 | `npm ci` | Install exactly from the committed lockfile. CI uses this command. |
 | `npm run dev` | Start Vite and the watched Node HTTP server. Open the URL Vite prints. |
 | `npm run build` | Type-check, bundle the client, and compile the server and shared modules. |
-| `npm start` | Start the compiled HTTP server after building. Use Vite to serve the landing page in development. |
+| `npm start` | Start the compiled HTTP and Colyseus backend after building. Use Vite to serve the browser app in development. |
 | `npm run lint` | Run ESLint. |
 | `npm run typecheck` | Run TypeScript checks without emitting files. |
 | `npm test` | Run Vitest once. |
@@ -76,10 +82,16 @@ Never silence, bypass, or weaken security checks. Never expose secrets in logs, 
 
 ## Testing
 
-The commit validator tests live in `scripts/check-commits.test.mjs` and run as part of `npm run check`. Multiplayer integration tests use [the harness](server/test/multiplayer-harness.ts). Pass test room classes to `startMultiplayerHarness` to bind an ephemeral loopback port. Use `createRoom` and `joinRoom` to connect independent real SDK clients. Use `waitForRoomState` with a predicate to await the current snapshot or a later patch with a bounded timeout. Always await `close` in a test's `finally` or the suite's teardown. Colyseus shares one matchmaker per worker, so close the current harness before starting another in that worker.
+The commit validator tests live in `scripts/check-commits.test.mjs` and run as part of `npm run check`. Multiplayer integration tests use [the harness](server/test/multiplayer-harness.ts). Pass a map of extra room names to classes to `startMultiplayerHarness`, or pass `{}` to exercise the production room alone. The harness binds an ephemeral loopback port through the production server factory. Use `createRoom` and `joinRoom` to connect independent SDK clients over WebSockets. Both helpers supply the current protocol version when options are omitted. Include it explicitly when passing custom options for the production room. Use `waitForRoomState` with a predicate to await the current snapshot or a later patch with a bounded timeout. Always await `close` in a test's `finally` or the suite's teardown. Colyseus shares one matchmaker per worker, so close the current harness before starting another in that worker.
 
-Run the focused suites with `npm test -- server/src/http.test.ts server/src/room-state.test.ts server/src/multiplayer-harness.test.ts`. They cover the health endpoint, real WebSocket connectivity, synchronization, and room and server isolation. `npm run check` includes all tests.
+| Focus | Command |
+| --- | --- |
+| Listener, synchronization, and harness isolation | `npm test -- server/src/http.test.ts server/src/colyseus.test.ts server/src/room-state.test.ts server/src/multiplayer-harness.test.ts` |
+| Room lifecycle, matchmaking, codes, and seats | `npm test -- server/src/reactor-rescue-room.test.ts server/src/room-codes.test.ts server/src/room-capacity.test.ts server/src/player-seats.test.ts` |
+| Lobby roster, host checks, roles, readiness, and launch | `npm test -- server/src/lobby-roster.test.ts server/src/host-authority.test.ts server/src/role-selection.test.ts server/src/lobby-readiness.test.ts server/src/round-launch.test.ts` |
+| Browser adapter, invites, and shared protocol | `npm test -- client/src/room-connection.test.ts client/src/connection-errors.test.ts client/src/invite-link.test.ts shared/src/multiplayer.test.ts` |
+| Runtime configuration and shutdown with active clients | `npm test -- server/src/runtime-config.test.ts server/src/runtime.test.ts` |
 
-Run `npm test -- server/src/runtime-config.test.ts server/src/runtime.test.ts` for configuration, signal handling, and shutdown with active clients. The multiplayer harness uses the same stop path as the server.
+`npm run check` includes all tests.
 
 Add regression tests for bug fixes and meaningful automated tests for game rules as they are introduced. For future server-authoritative gameplay, the server must validate actions before applying state changes. Human and bot actions must enter the same validated action pipeline. Cover valid actions and representative rejected actions in tests.

@@ -12,6 +12,7 @@ import { classifyConnectionCode, ConnectionFailure, connectionProblem, describeC
 type RoomState = ReturnType<SynchronizedRoomState['toJSON']>;
 type RoomSnapshot = Readonly<Omit<RoomState, 'crew'>> & {
   readonly crew: Readonly<Record<string, Readonly<RoomState['crew'][string]>>>;
+  readonly orderedSeatIds: readonly string[];
 };
 type ConnectionSnapshot =
   | { readonly status: 'idle' | 'leaving' }
@@ -30,6 +31,17 @@ type ConnectionSnapshot =
 
 const idle: ConnectionSnapshot = { status: 'idle' };
 type ConnectionTarget = { roomId: string } | { roomCode: string } | { create: true; crewSize?: CrewSize };
+
+function roomSnapshot(state: SynchronizedRoomState): RoomSnapshot {
+  const snapshot = state.toJSON();
+  const crew = snapshot.crew ?? {};
+  const orderedSeatIds = Object.keys(crew).sort((left, right) => {
+    const leftOrder = crew[left]?.joinOrder ?? Number.MAX_SAFE_INTEGER;
+    const rightOrder = crew[right]?.joinOrder ?? Number.MAX_SAFE_INTEGER;
+    return leftOrder - rightOrder || (left < right ? -1 : left > right ? 1 : 0);
+  });
+  return { ...snapshot, crew, orderedSeatIds };
+}
 
 function defaultEndpoint() {
   return import.meta.env.VITE_COLYSEUS_ENDPOINT?.trim() || (import.meta.env.DEV
@@ -70,7 +82,7 @@ export function createRoomConnection(endpoint?: string) {
   function attach(room: Room<unknown, SynchronizedRoomState>) {
     const onState = (state: SynchronizedRoomState) => {
       if (active?.room === room && snapshot.status === 'connected') {
-        publish({ ...snapshot, state: state.toJSON() });
+        publish({ ...snapshot, state: roomSnapshot(state) });
       }
     };
     const onError = (code: number) => {
@@ -98,7 +110,7 @@ export function createRoomConnection(endpoint?: string) {
     room.onStateChange(onState);
     room.onError(onError);
     room.onLeave(onLeave);
-    publish({ status: 'connected', roomId: room.roomId, state: room.state?.toJSON() });
+    publish({ status: 'connected', roomId: room.roomId, state: room.state && roomSnapshot(room.state) });
   }
 
   function connect(target: ConnectionTarget): Promise<boolean> {

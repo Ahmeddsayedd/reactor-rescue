@@ -71,6 +71,28 @@ h1 span {
   width: min(100%, 28rem);
 }
 
+.crew-roster {
+  display: grid;
+  gap: 0.4rem;
+  width: min(100%, 28rem);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.crew-roster li {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.4rem 0.6rem;
+  background: #151e2b;
+  overflow-wrap: anywhere;
+}
+
+.crew-roster li span:last-child {
+  color: #afbed0;
+}
+
 .invite-controls p {
   margin: 0;
 }

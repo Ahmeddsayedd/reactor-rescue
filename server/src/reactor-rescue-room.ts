@@ -25,7 +25,7 @@ function isCrewSize(value: unknown) {
 export class ReactorRescueRoom extends Room<{ state: SynchronizedRoomState }> {
   readonly #roomCodes: RoomCodes;
   readonly #seatsBySession = new Map<string, string>();
-  #nextPlayerNumber = 1;
+  #nextJoinOrder = 1;
   #code?: string;
 
   constructor(roomCodes: RoomCodes) {
@@ -62,9 +62,11 @@ export class ReactorRescueRoom extends Room<{ state: SynchronizedRoomState }> {
   onJoin(client: Client) {
     // A round can start after matchmaking has issued a seat reservation.
     if (this.state.phase !== 'lobby') throw new ServerError(ADMISSION_UNAVAILABLE_MATCHMAKE_CODE, 'admission-unavailable');
+    if (this.#seatsBySession.has(client.sessionId)) return;
     const seatId = randomUUID();
+    const joinOrder = this.#nextJoinOrder++;
     const player = new CrewSeatState({
-      playerId: randomUUID(), displayName: `Player ${this.#nextPlayerNumber++}`, connected: true,
+      playerId: randomUUID(), displayName: `Player ${joinOrder}`, connected: true, joinOrder,
     });
     this.#seatsBySession.set(client.sessionId, seatId);
     this.state.crew.set(seatId, player);

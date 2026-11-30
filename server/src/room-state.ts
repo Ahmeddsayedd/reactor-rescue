@@ -8,6 +8,7 @@ export const CrewSeatState = schema({
   connected: t.boolean().default(false),
   isBot: t.boolean().default(false),
   playerId: t.string().optional(),
+  joinOrder: t.uint32().optional(),
 }, 'CrewSeatState');
 
 /** Public state written by the server. Roster keys identify seats, not sessions. */

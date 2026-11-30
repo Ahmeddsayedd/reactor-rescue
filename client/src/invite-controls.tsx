@@ -40,10 +40,20 @@ export function InviteControls({ page }: { page: URL }) {
   }
 
   if (snapshot.status === 'connected') {
-    const code = snapshot.state?.roomCode;
+    const state = snapshot.state;
+    const code = state?.roomCode;
     return <div className="invite-controls">
       <p role="status">{code ? `Joined room ${code}.` : 'Connected. Waiting for room code.'}</p>
       {snapshot.error && <p role="alert">{snapshot.error}</p>}
+      {state && state.orderedSeatIds.length > 0 && <ul className="crew-roster" aria-label="Crew roster">
+        {state.orderedSeatIds.map((seatId) => {
+          const seat = state.crew[seatId];
+          return seat && <li key={seatId}>
+            <span>{seat.displayName}</span>
+            <span>{seat.connected ? 'Connected' : 'Disconnected'}</span>
+          </li>;
+        })}
+      </ul>}
       {code && <ShareInvite link={createInviteLink(page, code)} />}
       <button type="button" onClick={() => void connection.leave()}>Leave room</button>
     </div>;

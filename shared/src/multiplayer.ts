@@ -3,6 +3,17 @@ export type PlayerRole = typeof PLAYER_ROLES[number];
 export type CrewSize = 2 | 3 | 4;
 export const ACTION_MESSAGE = 'action';
 export const REACTOR_RESCUE_ROOM = 'reactor-rescue';
+export const MULTIPLAYER_PROTOCOL_VERSION = 1;
+
+// Colyseus propagates the numeric code through HTTP matchmaking to the SDK.
+export const PROTOCOL_INCOMPATIBLE_MATCHMAKE_CODE = 409;
+
+export type ConnectionErrorCode =
+  | 'protocol-incompatible'
+  | 'invalid-room-code'
+  | 'room-unavailable'
+  | 'network-unavailable'
+  | 'unexpected-server-error';
 
 /** Client-generated key. The server deduplicates round actions per seat and round. */
 export type ActionRequestId = string;

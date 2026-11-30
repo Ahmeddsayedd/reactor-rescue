@@ -20,6 +20,12 @@ The [Colyseus room schema](../server/src/room-state.ts) carries the public roste
 | Victory or defeat | The server finalizes exactly once and publishes a summary with the result, reason, elapsed ticks, final resources, and cooperation result. Ticks and gameplay actions stop. |
 | Replay | Only the host can return the room to the lobby. The room code, capacity, connected humans, selected specialties, and explicitly configured bots carry over. Launch-fill bots are discarded and human readiness resets. A later launch takes a fresh round ID and starts with fresh resources, cooldowns, requests, and cooperation state. |
 
+## Protocol compatibility
+
+The browser passes the shared `MULTIPLAYER_PROTOCOL_VERSION` as `protocolVersion` in Colyseus matchmaking options for creation and joining, including invite joins. The production room requires an exact numeric match before matchmaking reserves a seat. Missing, malformed, and unsupported versions all return matchmaking code `409` with the reason `protocol-incompatible`. Room-code lookup remains public and does not reserve a seat. Bump the shared version when changing the wire contract incompatibly, and deploy the browser and server together.
+
+The adapter reports `protocol-incompatible`, `invalid-room-code`, `room-unavailable`, `network-unavailable`, or `unexpected-server-error` with user-facing guidance. Unknown and expired invite codes share `room-unavailable` and display distinct messages. The adapter displays its own messages so upstream details stay out of the UI.
+
 ## Reactor rules
 
 These integer values are initial defaults for playtesting.

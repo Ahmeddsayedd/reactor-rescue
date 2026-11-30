@@ -1,5 +1,6 @@
 import type { Room as ServerRoom } from '@colyseus/core';
 import { Client, type Room } from '@colyseus/sdk';
+import { MULTIPLAYER_PROTOCOL_VERSION } from '../../shared/src/multiplayer.ts';
 import { createMultiplayerServer } from '../src/http.ts';
 
 let serverActive = false;
@@ -53,8 +54,10 @@ export async function startMultiplayerHarness(roomTypes: Record<string, new () =
 
     return {
       origin,
-      createRoom: <State>(name: string) => connect<State>((client) => client.create<State>(name)),
-      joinRoom: <State>(id: string) => connect<State>((client) => client.joinById<State>(id)),
+      createRoom: <State>(name: string, options: Record<string, unknown> = { protocolVersion: MULTIPLAYER_PROTOCOL_VERSION }) =>
+        connect<State>((client) => client.create<State>(name, options)),
+      joinRoom: <State>(id: string, options: Record<string, unknown> = { protocolVersion: MULTIPLAYER_PROTOCOL_VERSION }) =>
+        connect<State>((client) => client.joinById<State>(id, options)),
       stopServer: stop,
       close,
     };

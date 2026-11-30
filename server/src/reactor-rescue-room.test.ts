@@ -3,6 +3,53 @@ import { expect, it, vi } from 'vitest';
 import { startMultiplayerHarness, waitForRoomState } from '../test/multiplayer-harness.ts';
 import { REACTOR_RESCUE_ROOM, ReactorRescueRoom } from './reactor-rescue-room.ts';
 import type { SynchronizedRoomState } from './room-state.ts';
+import { normalizeRoomCode } from './room-codes.ts';
+
+it('lets separate clients join by a normalized code and expires it on disposal', async () => {
+  const harness = await startMultiplayerHarness({});
+  const lookup = (code: string) => fetch(`${harness.origin}/room-code?${new URLSearchParams({ code })}`);
+  try {
+    const host = await harness.createRoom<SynchronizedRoomState>(REACTOR_RESCUE_ROOM);
+    const other = await harness.createRoom<SynchronizedRoomState>(REACTOR_RESCUE_ROOM);
+    const hostState = await waitForRoomState(host, (state) => !!state.roomCode);
+    const otherState = await waitForRoomState(other, (state) => !!state.roomCode);
+    const { roomCode } = hostState;
+    if (!roomCode) throw new Error('Expected a room code');
+    expect(normalizeRoomCode(roomCode)).toBe(roomCode);
+    expect(otherState.roomCode).not.toBe(roomCode);
+
+    const resolved = await lookup(` ${roomCode.toLowerCase()} `);
+    expect(resolved.status).toBe(200);
+    expect(resolved.headers.get('cache-control')).toBe('no-store');
+    const result = await resolved.json() as { roomId: string };
+    expect(result).toEqual({ roomId: host.roomId });
+    const guest = await harness.joinRoom<SynchronizedRoomState>(result.roomId);
+    expect(guest.sessionId).not.toBe(host.sessionId);
+    await waitForRoomState(guest, (state) => state.roomCode === roomCode);
+
+    const invalid = await lookup('OO0000');
+    expect(invalid.status).toBe(400);
+    await expect(invalid.json()).resolves.toEqual({ error: 'invalid-room-code' });
+    const unknownCode = ['AAAAAA', 'BBBBBB', 'CCCCCC'].find((code) => code !== roomCode && code !== otherState.roomCode)!;
+    const unknown = await lookup(unknownCode);
+    expect(unknown.status).toBe(404);
+    await expect(unknown.json()).resolves.toEqual({ error: 'unknown-room-code' });
+
+    await host.leave();
+    expect((await lookup(roomCode)).status).toBe(200);
+    await guest.leave();
+    await vi.waitFor(async () => {
+      const expired = await lookup(roomCode);
+      expect(expired.status).toBe(404);
+      await expect(expired.json()).resolves.toEqual({ error: 'expired-room-code' });
+    });
+    const remaining = await lookup(otherState.roomCode ?? '');
+    expect(remaining.status).toBe(200);
+    await expect(remaining.json()).resolves.toEqual({ roomId: other.roomId });
+  } finally {
+    await harness.close();
+  }
+});
 
 it('creates production rooms with independent authoritative state', async () => {
   const harness = await startMultiplayerHarness({});

@@ -12,6 +12,7 @@ export const CrewSeatState = schema({
 /** Public state written by the server. Roster keys identify seats, not sessions. */
 export const SynchronizedRoomState = schema({
   crew: t.map(CrewSeatState),
+  roomCode: t.string().optional(),
   phase: t.string<RoundPhase>().default('lobby'),
   roundId: t.string<RoundId>().optional(),
   temperature: t.uint8().default(40),

@@ -47,6 +47,8 @@ Open the URL printed by the server, normally `http://127.0.0.1:3000`. Keep `dist
 
 ## Server runtime
 
+For owner-operated public playtest setup and live verification, see [Render hosting](docs/render-hosting.md).
+
 | Variable | Default | Accepted values |
 | --- | --- | --- |
 | `HOST` | `127.0.0.1` | A hostname or IP address. Use `0.0.0.0` to bind all IPv4 interfaces when the host requires it. |

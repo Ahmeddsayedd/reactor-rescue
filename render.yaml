@@ -1,0 +1,15 @@
+services:
+  - type: web
+    name: reactor-rescue
+    runtime: node
+    plan: free
+    numInstances: 1
+    autoDeployTrigger: 'off'
+    buildCommand: npm ci --include=dev && npm run build
+    startCommand: npm start
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_VERSION
+        value: '24.x'
+      - key: HOST
+        value: '0.0.0.0'

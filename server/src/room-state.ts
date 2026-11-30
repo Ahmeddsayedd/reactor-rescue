@@ -1,5 +1,6 @@
 import { schema, t, type SchemaType } from '@colyseus/schema';
 import { DEFAULT_CREW_SIZE, type CrewSize, type PlayerRole, type RoundId, type RoundPhase } from '../../shared/src/multiplayer.ts';
+import { initialReactorReadings } from './reactor-simulation.ts';
 
 export const CrewSeatState = schema({
   displayName: t.string().default(''),
@@ -17,11 +18,11 @@ export const SynchronizedRoomState = schema({
   roomCode: t.string().optional(),
   phase: t.string<RoundPhase>().default('lobby'),
   roundId: t.string<RoundId>().optional(),
-  temperature: t.uint8().default(40),
-  energy: t.uint8().default(70),
-  integrity: t.uint8().default(90),
-  elapsedTicks: t.uint16().default(0),
-  durationTicks: t.uint16().default(180),
+  temperature: t.uint8().default(initialReactorReadings.temperature),
+  energy: t.uint8().default(initialReactorReadings.energy),
+  integrity: t.uint8().default(initialReactorReadings.integrity),
+  elapsedTicks: t.uint16().default(initialReactorReadings.elapsedTicks),
+  durationTicks: t.uint16().default(initialReactorReadings.durationTicks),
   crewSize: t.uint8<CrewSize>().default(DEFAULT_CREW_SIZE),
   hostSeatId: t.string().optional(),
   lobbyReady: t.boolean().default(false),

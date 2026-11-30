@@ -42,6 +42,8 @@ The browser opts in to a targeted `your-seat` message containing its public seat
 
 An accepted launch starts one room-scoped timer. Each scheduled second advances the server by one logical tick, and the client displays `durationTicks - elapsedTicks` from the synchronized snapshot. Tick 180 enters the terminal `expired` phase and clears the timer. Room disposal also clears it. The deadline currently records time expiry alone. Reactor mechanics and outcome evaluation are future increments.
 
+The server initializes a fresh simulation after validating launch. It publishes temperature 40, energy 70, integrity 90, and elapsed tick zero in the launch snapshot. Each round owns its empty action queue, seat cooldowns, acknowledgement history, and cooperation state. A rejected launch leaves the current simulation intact. Future replay can use the same initializer for the next accepted launch.
+
 ## Protocol compatibility
 
 The browser passes the shared `MULTIPLAYER_PROTOCOL_VERSION` as `protocolVersion` in Colyseus matchmaking options for creation and joining, including invite joins. The production room requires an exact numeric match before matchmaking reserves a seat. Missing, malformed, and unsupported versions all return matchmaking code `409` with the reason `protocol-incompatible`. Room-code lookup remains public and does not reserve a seat. Bump the shared version when changing the wire contract incompatibly, and deploy the browser and server together.

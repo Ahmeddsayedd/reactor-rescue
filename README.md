@@ -25,7 +25,7 @@ The [browser connection adapter](client/src/room-connection.ts) defaults to that
 | `npm test` | Run the Vitest suite once. |
 | `npm run check` | Run lint, type checking, and tests in order. |
 | `npm run build` | Type-check the project, bundle the client in `dist/client`, and compile the server and shared modules in `dist/server/src` and `dist/shared/src`. |
-| `npm start` | Start the compiled HTTP server after building. Use Vite for the landing page during development. |
+| `npm start` | Serve the built browser app and multiplayer backend on one port. |
 
 `client/src` contains the browser entry point and styles. `server/src` contains the HTTP server and endpoint tests. `shared/src` contains constants shared by the server and Vite configuration.
 
@@ -33,7 +33,17 @@ The [browser connection adapter](client/src/room-connection.ts) defaults to that
 
 Choose a **Crew size** of two, three, or four, then select **Create room** and **Copy invite link**. Invitations use `/?invite=ABCD23` on the application's current origin and contain only the public six-character room code. Open the link in another browser or tab and select **Join room**. Codes are case-insensitive. A full room or a room with an active round rejects new players. A room's invitation expires when its last connection leaves and the room is disposed.
 
-For a public deployment, serve the built client at the application origin and route `/room-code`, `/matchmake/`, and Colyseus WebSocket requests to the backend. Set `VITE_COLYSEUS_ENDPOINT` at build time if the backend uses a separate origin. The invite URL always uses the frontend origin. Local invitations use the current Vite origin and work wherever that frontend and its configured backend are reachable.
+The invite URL uses the page origin. In development, invitations use the Vite origin. In production, the page, room-code lookup, matchmaking, and WebSockets share the Node server's origin.
+
+## Production build and startup
+
+```sh
+npm ci
+npm run build
+npm start
+```
+
+Open the URL printed by the server, normally `http://127.0.0.1:3000`. Keep `dist/client`, `dist/server`, and `dist/shared` together with the runtime dependencies. Leave `VITE_COLYSEUS_ENDPOINT` unset for the shared-origin build. Vite bundles the client at build time. At runtime, Node serves the built files and handles multiplayer connections.
 
 ## Server runtime
 

@@ -4,6 +4,8 @@ Reactor Rescue uses TypeScript, React, Vite, Node.js 24, and Colyseus. One Node 
 
 ## Room and round lifecycle
 
+The production Node listener serves the built browser app, health endpoint, room-code lookup, matchmaking, and WebSocket upgrades from one origin. See [production build and startup](../README.md#production-build-and-startup).
+
 The server registers the `reactor-rescue` room type. Each room starts with a fresh lobby snapshot and the initial reactor readings. Colyseus tracks client connections and automatically disposes empty rooms, stopping their clocks and clearing their timers.
 
 The initial room snapshot includes `roomCode`, a server-issued six-character code. To join, call `GET /room-code?code=...` and pass the returned `roomId` to the Colyseus SDK's `joinById`. The endpoint trims surrounding whitespace and accepts either ASCII letter case. It returns `400` with `invalid-room-code`, or `404` with `unknown-room-code` or `expired-room-code` in the JSON `error` field. The resolver only returns public room IDs. The SDK still handles seat reservations and connection credentials.

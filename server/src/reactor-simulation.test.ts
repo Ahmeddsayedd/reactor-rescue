@@ -1,5 +1,37 @@
 import { expect, it } from 'vitest';
-import { advanceReactorHeat, applyReactorDamage, consumeReactorEnergy, initializeReactorSimulation, trySpendReactorEnergy } from './reactor-simulation.ts';
+import {
+  advanceReactorHeat, applyReactorDamage, consumeReactorEnergy, coolReactor, initializeReactorSimulation, trySpendReactorEnergy,
+} from './reactor-simulation.ts';
+
+it.each([0, 5])('spends the last six energy when cooling from temperature %i', (temperature) => {
+  const simulation = initializeReactorSimulation();
+  Object.assign(simulation.readings, { temperature, energy: 6 });
+  expect(coolReactor(simulation, 'seat', 'operator')).toBeUndefined();
+  expect(simulation.readings).toMatchObject({ temperature: 0, energy: 0, integrity: 90 });
+});
+
+it('preserves the full simulation when energy is one short of the cooling cost', () => {
+  const simulation = initializeReactorSimulation();
+  simulation.readings.energy = 5;
+  const before = structuredClone(simulation);
+  expect(coolReactor(simulation, 'seat', 'engineer')).toBe('insufficient-energy');
+  expect(simulation).toEqual(before);
+});
+
+it('allows the same seat to cool again exactly four ticks after acceptance', () => {
+  const simulation = initializeReactorSimulation();
+  Object.assign(simulation.readings, { temperature: 100, energy: 100, elapsedTicks: 10 });
+  expect(coolReactor(simulation, 'seat', 'engineer')).toBeUndefined();
+  expect(simulation.readings).toMatchObject({ temperature: 88, energy: 94 });
+  simulation.readings.elapsedTicks = 13;
+  const before = structuredClone(simulation);
+  expect(coolReactor(simulation, 'seat', 'engineer')).toBe('on-cooldown');
+  expect(simulation).toEqual(before);
+  simulation.readings.elapsedTicks = 14;
+  expect(coolReactor(simulation, 'seat', 'engineer')).toBeUndefined();
+  expect(simulation.readings).toMatchObject({ temperature: 76, energy: 88 });
+  expect(simulation.cooldownsBySeat.get('seat')?.get('cool')).toBe(18);
+});
 
 it.each([
   [79, 1, 90],

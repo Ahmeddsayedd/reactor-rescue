@@ -28,12 +28,12 @@ async function sendActions(client: ClientRoom, ...actions: TestAction[]) {
 
 const launch = { requestId: 'launch', intent: { kind: 'launch-round' } };
 
-it('routes real SDK round messages through validation without applying gameplay effects', async () => {
+it('validates, deduplicates, and synchronizes cooling across SDK clients', async () => {
   const harness = await startMultiplayerHarness({});
   try {
     const host = await harness.createRoom<SynchronizedRoomState>(REACTOR_RESCUE_ROOM);
     const guest = await harness.joinRoom<SynchronizedRoomState>(host.roomId);
-    const { room } = controlRoomClock(host);
+    const { room, scheduled } = controlRoomClock(host);
     const request = { scope: 'round', requestId: 'gameplay', roundId: 'old', intent: { kind: 'cool' } };
     const replies: ActionAcknowledgement[] = [];
     const guestReplies: ActionAcknowledgement[] = [];
@@ -47,28 +47,57 @@ it('routes real SDK round messages through validation without applying gameplay 
     await sendActions(host, launch);
     const roundId = room.state.roundId;
     expect(roundId).toBeDefined();
-    const before = room.state.toJSON();
     host.send(ACTION_MESSAGE, request);
     host.send(ACTION_MESSAGE, { ...request, roundId, actorId: room.state.hostSeatId });
+    host.send(ACTION_MESSAGE, { ...request, roundId, intent: { kind: 'cool', amount: 100 } });
     host.send(ACTION_MESSAGE, { ...request, roundId });
     host.send(ACTION_MESSAGE, { ...request, roundId });
+    host.send(ACTION_MESSAGE, { ...request, roundId, requestId: 'again' });
     host.send(ACTION_MESSAGE, { ...request, roundId, intent: { kind: 'repair' } });
     guest.onMessage<ActionAcknowledgement>(ACTION_ACKNOWLEDGEMENT_MESSAGE, (ack) => guestReplies.push(ack));
-    await vi.waitFor(() => expect(replies).toHaveLength(6));
+    await vi.waitFor(() => expect(replies).toHaveLength(8));
     expect(guestReplies).toEqual([]);
     expect(replies.slice(1, 4)).toEqual([
       expect.objectContaining({ result: 'rejected', code: 'wrong-round' }),
       expect.objectContaining({ result: 'rejected', code: 'identity-claim-not-allowed' }),
       expect.objectContaining({ result: 'rejected', code: 'invalid-payload' }),
     ]);
-    expect(replies[4]).toEqual(replies[3]);
-    expect(replies[5]).toEqual({
+    expect(replies[4]).toEqual({ scope: 'round', requestId: request.requestId, roundId, result: 'accepted' });
+    expect(replies[5]).toEqual(replies[4]);
+    expect(replies[6]).toMatchObject({ result: 'rejected', code: 'on-cooldown' });
+    expect(replies[7]).toEqual({
       scope: 'round', requestId: request.requestId, roundId, result: 'rejected', code: 'request-id-conflict',
     });
-    guest.send(ACTION_MESSAGE, { ...request, roundId, intent: { kind: 'repair' } });
-    await vi.waitFor(() => expect(guestReplies).toEqual([replies[3]]));
-    expect(replies).toHaveLength(6);
+    async function expectReadings(temperature: number, energy: number, elapsedTicks = 0) {
+      const matches = (state: SynchronizedRoomState) =>
+        state.temperature === temperature && state.energy === energy && state.elapsedTicks === elapsedTicks;
+      const [hostState, guestState] = await Promise.all([
+        waitForRoomState(host, matches),
+        waitForRoomState(guest, matches),
+      ]);
+      expect(hostState.toJSON()).toEqual(guestState.toJSON());
+      expect(room.state).toMatchObject({ temperature, energy, elapsedTicks, integrity: 90 });
+    }
+
+    await expectReadings(28, 64);
+    guest.send(ACTION_MESSAGE, { ...request, roundId });
+    await vi.waitFor(() => expect(guestReplies).toEqual([replies[4]]));
+    expect(replies).toHaveLength(8);
+    await expectReadings(18, 58);
+
+    const timer = scheduled.mock.results[0]?.value;
+    if (!timer) throw new Error('Expected the round timer');
+    for (let tick = 0; tick < 4; tick++) timer.tick(1_000);
+    host.send(ACTION_MESSAGE, { ...request, roundId });
+    await vi.waitFor(() => expect(replies[8]).toEqual(replies[4]));
+    await expectReadings(22, 54, 4);
+
+    for (let tick = 4; tick < 53; tick++) timer.tick(1_000);
+    const before = room.state.toJSON();
+    host.send(ACTION_MESSAGE, { ...request, roundId, requestId: 'low-energy' });
+    await vi.waitFor(() => expect(replies[9]).toMatchObject({ result: 'rejected', code: 'insufficient-energy' }));
     expect(room.state.toJSON()).toEqual(before);
+    await expectReadings(71, 5, 53);
   } finally {
     await harness.close();
   }

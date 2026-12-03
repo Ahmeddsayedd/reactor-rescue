@@ -3,7 +3,7 @@ import { hasIdentityClaim, isActionId, isPlayerRole, isRecord } from './action-v
 import type { SynchronizedRoomState } from './room-state.ts';
 
 type RoundAction = Extract<ActionRequest, { scope: 'round' }>;
-type ActionSource = { seatId: string; kind: 'human' | 'bot' };
+export type RoundActionSource = { seatId: string; kind: 'human' | 'bot' };
 type ValidatedAction = { seatId: string; role: PlayerRole; action: RoundAction };
 type ActionHandlers = Partial<Record<RoundIntent['kind'], (action: ValidatedAction) => ActionRejectionCode | undefined>>;
 type ActionRecord = { fingerprint: string; rejection: ActionRejectionCode | undefined };
@@ -29,7 +29,7 @@ function parseRoundIntent(intent: Record<string, unknown>): RoundIntent | undefi
 /** Source is supplied by the server, from a live connection or a trusted bot scheduler. */
 export function dispatchRoundAction(
   state: SynchronizedRoomState,
-  source: ActionSource | undefined,
+  source: RoundActionSource | undefined,
   payload: unknown,
   history: RoundActionHistory | undefined,
   handlers: ActionHandlers = {},

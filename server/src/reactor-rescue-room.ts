@@ -8,10 +8,12 @@ import {
 } from '../../shared/src/multiplayer.ts';
 import { hasIdentityClaim, isActionId, isPlayerRole, isRecord } from './action-validation.ts';
 import { validateDisplayName } from './display-name.ts';
-import { advanceReactorHeat, applyReactorDamage, consumeReactorEnergy, initializeReactorSimulation } from './reactor-simulation.ts';
+import {
+  advanceReactorHeat, applyReactorDamage, consumeReactorEnergy, coolReactor, initializeReactorSimulation,
+} from './reactor-simulation.ts';
 import type { RoomCodes } from './room-codes.ts';
 import { CrewSeatState, SynchronizedRoomState } from './room-state.ts';
-import { dispatchRoundAction } from './round-action-dispatcher.ts';
+import { dispatchRoundAction, type RoundActionSource } from './round-action-dispatcher.ts';
 
 function isCrewSize(value: unknown) {
   return value === 2 || value === 3 || value === 4;
@@ -123,9 +125,7 @@ export class ReactorRescueRoom extends Room<{ state: SynchronizedRoomState }> {
       // Without a usable request or round ID there is no safe reply correlation.
       if (!isActionId(roundId)) return;
       const seatId = this.clients.includes(client) ? this.#connectedHumanSeatId(client) : undefined;
-      const rejection = dispatchRoundAction(
-        this.state, seatId ? { kind: 'human', seatId } : undefined, message, this.#simulation?.acknowledgementsBySeat,
-      );
+      const rejection = this.#dispatchRoundAction(seatId ? { kind: 'human', seatId } : undefined, message);
       const reply: ActionAcknowledgement = rejection
         ? { scope, requestId, roundId, result: 'rejected', code: rejection }
         : { scope, requestId, roundId, result: 'accepted' };
@@ -139,6 +139,18 @@ export class ReactorRescueRoom extends Room<{ state: SynchronizedRoomState }> {
       ? { scope: 'lobby', requestId, result: 'rejected', code }
       : { scope: 'lobby', requestId, result: 'accepted' };
     client.send(ACTION_ACKNOWLEDGEMENT_MESSAGE, acknowledgement);
+  }
+
+  #dispatchRoundAction(source: RoundActionSource | undefined, payload: unknown) {
+    const simulation = this.#simulation;
+    return dispatchRoundAction(this.state, source, payload, simulation?.acknowledgementsBySeat, simulation && {
+      cool: ({ seatId, role }) => {
+        const rejection = coolReactor(simulation, seatId, role);
+        if (rejection) return rejection;
+        this.state.temperature = simulation.readings.temperature;
+        this.state.energy = simulation.readings.energy;
+      },
+    });
   }
 
   async #applyLobbyAction(client: Client, message: Record<string, unknown>): Promise<ActionRejectionCode | undefined> {

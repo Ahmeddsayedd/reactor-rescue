@@ -69,7 +69,7 @@ it('validates, deduplicates, and synchronizes cooling across SDK clients', async
     expect(replies[7]).toEqual({
       scope: 'round', requestId: request.requestId, roundId, result: 'rejected', code: 'request-id-conflict',
     });
-    async function expectReadings(temperature: number, energy: number, elapsedTicks = 0) {
+    async function expectReadings(temperature: number, energy: number, elapsedTicks = 0, integrity = 90) {
       const matches = (state: SynchronizedRoomState) =>
         state.temperature === temperature && state.energy === energy && state.elapsedTicks === elapsedTicks;
       const [hostState, guestState] = await Promise.all([
@@ -77,7 +77,7 @@ it('validates, deduplicates, and synchronizes cooling across SDK clients', async
         waitForRoomState(guest, matches),
       ]);
       expect(hostState.toJSON()).toEqual(guestState.toJSON());
-      expect(room.state).toMatchObject({ temperature, energy, elapsedTicks, integrity: 90 });
+      expect(room.state).toMatchObject({ temperature, energy, elapsedTicks, integrity });
     }
 
     await expectReadings(28, 64);
@@ -98,7 +98,7 @@ it('validates, deduplicates, and synchronizes cooling across SDK clients', async
     host.send(ACTION_MESSAGE, { ...request, roundId, requestId: 'low-energy' });
     await vi.waitFor(() => expect(replies[9]).toMatchObject({ result: 'rejected', code: 'insufficient-energy' }));
     expect(room.state.toJSON()).toEqual(before);
-    await expectReadings(71, 5, 53);
+    await expectReadings(81, 5, 53, 86);
   } finally {
     await harness.close();
   }
@@ -188,7 +188,7 @@ it('synchronizes repairs with cooling and power routing and rejects spoofed or d
     }
 
     for (let tick = 0; tick < 48; tick++) timer.tick(1_000);
-    await expectReadings(88, 22, 72);
+    await expectReadings(97, 22, 72);
     const before = room.state.toJSON();
     const spoofedRepair = { ...repair, intent: { kind: 'repair', role: 'technician' } };
     expect(await sendActions(host, spoofedRepair))
@@ -196,23 +196,23 @@ it('synchronizes repairs with cooling and power routing and rejects spoofed or d
     expect(room.state.toJSON()).toEqual(before);
 
     expect(await sendActions(guest, repair, repair)).toEqual([acceptedRepair, acceptedRepair]);
-    await expectReadings(88, 14, 86);
+    await expectReadings(97, 14, 86);
     expect(await sendActions(host, repair)).toEqual([acceptedRepair]);
-    await expectReadings(88, 6, 96);
+    await expectReadings(97, 6, 96);
     expect(await sendActions(host, { ...repair, requestId: 'early' }))
       .toEqual([expect.objectContaining({ result: 'rejected', code: 'on-cooldown' })]);
     expect(await sendActions(host,
       { ...repair, requestId: 'route', intent: { kind: 'route-power' } },
       { ...repair, requestId: 'cool', intent: { kind: 'cool' } },
     )).toEqual([expect.objectContaining({ result: 'accepted' }), expect.objectContaining({ result: 'accepted' })]);
-    await expectReadings(77, 18, 96);
+    await expectReadings(86, 18, 96);
 
     for (let tick = 0; tick < 5; tick++) timer.tick(1_000);
     expect(await sendActions(guest, repair)).toEqual([acceptedRepair]);
-    await expectReadings(82, 13, 90);
+    await expectReadings(92, 13, 86);
     expect(await sendActions(guest, { ...repair, requestId: 'fresh' }))
       .toEqual([expect.objectContaining({ result: 'accepted' })]);
-    await expectReadings(82, 5, 100);
+    await expectReadings(92, 5, 100);
     const lowEnergy = room.state.toJSON();
     expect(await sendActions(host, { ...repair, requestId: 'unfunded' }))
       .toEqual([expect.objectContaining({ result: 'rejected', code: 'insufficient-energy' })]);
@@ -352,7 +352,7 @@ it('synchronizes emergency shutdown across clients and isolates requests by room
     expect(await sendActions(guest, confirm, confirm)).toEqual([accepted, accepted]);
     await Promise.all([host, guest].map((client) => waitForRoomState(client, (state) =>
       state.phase === 'active' && state.emergencyShutdownUsed && !state.emergencyShutdownRequest
-      && state.temperature === 59 && state.energy === 9 && state.integrity === integrity
+      && state.temperature === 69 && state.energy === 9 && state.integrity === integrity
       && !state.cooperationComplete && state.coordinatedRepairRequest?.id === repairId)));
     const after = room.state.toJSON();
     expect(await sendActions(guest, { ...confirm, requestId: 'again' }))
@@ -431,6 +431,8 @@ it('launches one round across two clients despite duplicate and back-to-back req
     expect(soloState.roundId).not.toBe(hostState?.roundId);
     expect(soloState.crew.size).toBe(1);
     expect(soloState).toMatchObject({ temperature: 40, energy: 70, integrity: 90, elapsedTicks: 0 });
+    expect(soloState.activeIncident).toBeUndefined();
+    expect(soloState.incidentExpirationTick).toBeUndefined();
     const soloTimer = soloClock.scheduled.mock.results[0]?.value;
     if (!soloTimer) throw new Error('Expected the solo round timer');
     verifyDisposal = () => {
@@ -453,14 +455,26 @@ it('launches one round across two clients despite duplicate and back-to-back req
     soloTimer.tick(1_000);
     for (let second = 2; second <= 39; second++) timer.tick(1_000);
     expect(hostClock.room.state).toMatchObject({ temperature: 79, integrity: 90 });
+    expect(hostClock.room.state.activeIncident).toBeUndefined();
     timer.tick(1_000);
     await Promise.all([host, guest].map((client) => waitForRoomState(client, (state) =>
-      state.elapsedTicks === 40 && state.temperature === 80 && state.integrity === 88)));
-    for (let second = 41; second <= 69; second++) timer.tick(1_000);
+      state.elapsedTicks === 40 && state.temperature === 81 && state.integrity === 88
+      && state.activeIncident === 'cooling-malfunction' && state.incidentExpirationTick === 50)));
+    expect(soloClock.room.state.activeIncident).toBeUndefined();
+    for (let second = 41; second <= 50; second++) timer.tick(1_000);
+    await Promise.all([host, guest].map((client) => waitForRoomState(client, (state) =>
+      state.elapsedTicks === 50 && state.activeIncident === undefined && state.incidentExpirationTick === undefined)));
+    for (let second = 51; second <= 69; second++) timer.tick(1_000);
     expect(hostClock.room.state).toMatchObject({ energy: 1, integrity: 30 });
     timer.tick(1_000);
     expect(hostClock.room.state).toMatchObject({ energy: 0, integrity: 27 });
-    for (let second = 71; second <= 179; second++) timer.tick(1_000);
+    for (let second = 71; second <= 90; second++) timer.tick(1_000);
+    await Promise.all([host, guest].map((client) => waitForRoomState(client, (state) =>
+      state.elapsedTicks === 90 && state.activeIncident === 'power-fluctuation' && state.incidentExpirationTick === 102)));
+    for (let second = 91; second <= 140; second++) timer.tick(1_000);
+    await Promise.all([host, guest].map((client) => waitForRoomState(client, (state) =>
+      state.elapsedTicks === 140 && state.activeIncident === 'structural-instability' && state.incidentExpirationTick === 155)));
+    for (let second = 141; second <= 179; second++) timer.tick(1_000);
     expect(hostClock.room.state).toMatchObject({ elapsedTicks: 179, phase: 'active' });
     expect(timer.active).toBe(true);
     timer.tick(1_000);
@@ -470,12 +484,14 @@ it('launches one round across two clients despite duplicate and back-to-back req
       expect(deadline.temperature).toBe(100);
       expect(deadline.energy).toBe(0);
       expect(deadline.integrity).toBe(0);
+      expect(deadline.activeIncident).toBeUndefined();
+      expect(deadline.incidentExpirationTick).toBeUndefined();
     }));
     expect(timer.active).toBe(false);
     expect(clear).toHaveBeenCalledTimes(1);
+    const finished = hostClock.room.state.toJSON();
     timer.tick(1_000);
-    expect(hostClock.room.state.elapsedTicks).toBe(180);
-    expect(hostClock.room.state.temperature).toBe(100);
+    expect(hostClock.room.state.toJSON()).toEqual(finished);
     expect(soloClock.room.state.temperature).toBe(41);
     expect(soloClock.room.state.energy).toBe(69);
     expect(soloClock.room.state.integrity).toBe(90);

@@ -95,6 +95,20 @@ A different eligible seat may confirm the matching request while temperature is 
 
 The room synchronizes the pending request and its deadline, requesting seat, and shutdown usage. The round clock clears pending requests on the first tick past their deadline or at round termination. Fresh rounds reset usage, requests, and cooldowns. Shutdown leaves the round active and the mandatory coordinated repair objective still applies. These initial balance defaults are subject to playtesting in [issue #82](https://github.com/Ahmeddsayedd/reactor-rescue/issues/82).
 
+### Station incidents
+
+Each active round uses the same fixed schedule, independent of room and crew size. At tick zero no incident is active. Each modifier applies on every tick from activation inclusive until expiration exclusive. The windows are disjoint, and activation and expiration have no separate effects. Crew actions remain available throughout and cannot alter the schedule.
+
+| Incident | Active ticks | Duration | Expiration tick | Extra heat per tick | Extra energy consumed per tick | Direct integrity damage per tick |
+| --- | --- | --- | --- | --- | --- | --- |
+| `cooling-malfunction` | 40–49 | 10 | 50 | 1 | 0 | 0 |
+| `power-fluctuation` | 90–101 | 12 | 102 | 0 | 2 | 0 |
+| `structural-instability` | 140–154 | 15 | 155 | 1 | 1 | 1 |
+
+After advancing elapsed time the server resolves the incident for the new tick. Add incident heat to ordinary drift, clamp temperature, and then evaluate critical exposure. Next apply ordinary and incident energy consumption together and clamp the reserve. Finally add direct incident integrity damage to the threshold-based damage from the resulting readings and clamp integrity.
+
+The room publishes the incident kind and expiration tick alongside elapsed ticks and reactor readings. Clients can derive remaining ticks by subtracting elapsed ticks from the expiration tick. The room clears the active incident on termination and initializes incident state for each fresh round. These initial balance defaults are subject to playtesting in [issue #82](https://github.com/Ahmeddsayedd/reactor-rescue/issues/82).
+
 ## Deterministic step and outcome
 
 The round dispatcher checks request shape, the current round and phase, and the eligibility and specialty of the server-resolved seat. Human requests resolve through the live connection. A future bot scheduler can supply its server-owned seat to the same room dispatch path. The current room dispatches gameplay actions on receipt against the current logical tick. The cooling handler checks the seat's cooldown and shared reserve, then applies the cost, temperature reduction, and next eligible tick together. The power-routing handler checks its own seat cooldown, then applies bounded energy recovery and heat together, even when either resource is already at its cap. The system repair handler validates the seat cooldown and full energy cost, then spends energy and restores bounded integrity together. The room synchronizes resource readings, the pending coordinated repair (including its public requesting seat and last eligible tick), and round cooperation completion in its state patches. The round clock clears the pending request on the first tick after its window and clears any remaining request when the round expires. Intents without a gameplay handler are rejected without changing simulation state.
@@ -103,7 +117,7 @@ Round acknowledgements go only to the originating client and echo the request ID
 
 1. Advance the logical tick. Expire any request whose last eligible tick has passed. Process intents queued before the step began in server receipt order. Requests arriving during a step wait for the next one.
 2. Resolve the actor from the connection or bot seat. Use the same dispatcher for both. Check payload, round ID, phase, seat ownership, request ID, cooldown, cost, and action preconditions against the latest state. Repeated request IDs for the same seat and round return the prior result without reapplying effects. Apply accepted effects atomically and acknowledge them. Rejections may return a reason and do not change gameplay state.
-3. Apply drift and then damage using the resulting temperature and energy. Resolve outcomes in this order:
+3. Apply drift, including any incident modifiers, and then damage using the resulting temperature and energy plus any direct incident damage. Resolve outcomes in this order:
    - Temperature at 100 means defeat by meltdown.
    - Otherwise, integrity at 0 means defeat by system failure.
    - If neither hard loss applies, continue until tick 180.

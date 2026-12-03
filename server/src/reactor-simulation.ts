@@ -1,4 +1,4 @@
-import type { ActionRequest, CooperationRequestId, PlayerRole } from '../../shared/src/multiplayer.ts';
+import type { ActionRequest, CooperationRequestId, PlayerRole, StationIncidentKind } from '../../shared/src/multiplayer.ts';
 import type { RoundActionHistory } from './round-action-dispatcher.ts';
 
 type RoundAction = Extract<ActionRequest, { scope: 'round' }>;
@@ -27,6 +27,21 @@ const SHUTDOWN_ARM_COOLDOWN_TICKS = 10;
 const SHUTDOWN_COST = 12;
 const SHUTDOWN_TEMPERATURE_REDUCTION = 30;
 
+type StationIncident = Readonly<{
+  kind: StationIncidentKind;
+  activationTick: number;
+  expirationTick: number;
+  heat: number;
+  energyCost: number;
+  damage: number;
+}>;
+
+const STATION_INCIDENTS: readonly StationIncident[] = [
+  { kind: 'cooling-malfunction', activationTick: 40, expirationTick: 50, heat: 1, energyCost: 0, damage: 0 },
+  { kind: 'power-fluctuation', activationTick: 90, expirationTick: 102, heat: 0, energyCost: 2, damage: 0 },
+  { kind: 'structural-instability', activationTick: 140, expirationTick: 155, heat: 1, energyCost: 1, damage: 1 },
+];
+
 type ReactorReadings = {
   temperature: number;
   energy: number;
@@ -53,6 +68,7 @@ type CooperationRequest = {
 export function initializeReactorSimulation() {
   return {
     readings: { ...initialReactorReadings },
+    activeIncident: undefined as StationIncident | undefined,
     criticalExposureTicks: 0,
     queuedActions: [] as { seatId: string; action: RoundAction }[],
     cooldownsBySeat: new Map<string, Map<RoundAction['intent']['kind'], number>>(),
@@ -62,25 +78,36 @@ export function initializeReactorSimulation() {
   };
 }
 
-export function advanceReactorHeat(simulation: ReturnType<typeof initializeReactorSimulation>) {
+export function advanceReactorTick(simulation: ReturnType<typeof initializeReactorSimulation>) {
+  const tick = ++simulation.readings.elapsedTicks;
+  const incident = STATION_INCIDENTS.find(({ activationTick, expirationTick }) =>
+    activationTick <= tick && tick < expirationTick);
+  simulation.activeIncident = incident;
+  expireCooperationRequests(simulation);
+  advanceReactorHeat(simulation, incident?.heat);
+  consumeReactorEnergy(simulation, incident?.energyCost);
+  applyReactorDamage(simulation, incident?.damage);
+}
+
+export function advanceReactorHeat(simulation: ReturnType<typeof initializeReactorSimulation>, extraHeat = 0) {
   const { readings } = simulation;
-  readings.temperature = Math.max(0, Math.min(100, readings.temperature + 1));
+  readings.temperature = Math.max(0, Math.min(100, readings.temperature + 1 + extraHeat));
   simulation.criticalExposureTicks = readings.temperature >= CRITICAL_TEMPERATURE
     ? simulation.criticalExposureTicks + 1
     : 0;
 }
 
-export function consumeReactorEnergy(simulation: ReturnType<typeof initializeReactorSimulation>) {
+export function consumeReactorEnergy(simulation: ReturnType<typeof initializeReactorSimulation>, extraCost = 0) {
   const { readings } = simulation;
-  readings.energy = Math.max(0, Math.min(100, readings.energy - 1));
+  readings.energy = Math.max(0, Math.min(100, readings.energy - 1 - extraCost));
 }
 
 /** Apply post-drift stress and report whether integrity is depleted. */
-export function applyReactorDamage(simulation: ReturnType<typeof initializeReactorSimulation>) {
+export function applyReactorDamage(simulation: ReturnType<typeof initializeReactorSimulation>, directDamage = 0) {
   const { readings } = simulation;
   const heatDamage = readings.temperature >= CRITICAL_TEMPERATURE ? 2 : 0;
   const energyDamage = readings.energy === 0 ? 1 : 0;
-  readings.integrity = Math.max(0, Math.min(100, readings.integrity - heatDamage - energyDamage));
+  readings.integrity = Math.max(0, Math.min(100, readings.integrity - heatDamage - energyDamage - directDamage));
   return readings.integrity === 0;
 }
 

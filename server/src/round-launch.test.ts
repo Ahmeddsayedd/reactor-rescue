@@ -12,7 +12,8 @@ import type { SynchronizedRoomState } from './room-state.ts';
 
 type ClientRoom = Room<unknown, SynchronizedRoomState>;
 
-type TestAction = { requestId: string; intent: Record<string, unknown> };
+type TestAction = { requestId: string; intent: Record<string, unknown> }
+  & ({ scope?: 'lobby' } | { scope: 'round'; roundId: string });
 
 async function sendActions(client: ClientRoom, ...actions: TestAction[]) {
   const replies: ActionAcknowledgement[] = [];
@@ -111,6 +112,58 @@ function controlRoomClock(client: ClientRoom) {
   const scheduled = vi.spyOn(room.clock, 'setInterval');
   return { room, scheduled };
 }
+
+it('synchronizes power routing and cooling with independent cooldowns and idempotent retries', async () => {
+  const harness = await startMultiplayerHarness({});
+  try {
+    const host = await harness.createRoom<SynchronizedRoomState>(REACTOR_RESCUE_ROOM);
+    const guest = await harness.joinRoom<SynchronizedRoomState>(host.roomId);
+    const { room, scheduled } = controlRoomClock(host);
+    await ready(host, 'operator');
+    await ready(guest, 'technician');
+    await sendActions(host, launch);
+    const { roundId } = room.state;
+    if (!roundId) throw new Error('Expected an active round');
+    const route = { scope: 'round', roundId, requestId: 'route', intent: { kind: 'route-power' } } as const;
+    const acceptedRoute = { scope: 'round', roundId, requestId: 'route', result: 'accepted' };
+
+    async function expectReadings(temperature: number, energy: number) {
+      await Promise.all([host, guest].map((client) => waitForRoomState(client, (state) =>
+        state.temperature === temperature && state.energy === energy)));
+      expect(room.state).toMatchObject({ temperature, energy, integrity: 90 });
+    }
+
+    expect(await sendActions(host, route, route)).toEqual([acceptedRoute, acceptedRoute]);
+    await expectReadings(41, 90);
+    const before = room.state.toJSON();
+    expect(await sendActions(host,
+      { ...route, requestId: 'second' },
+      { ...route, requestId: 'malformed', intent: { kind: 'route-power', energy: 100 } },
+      { ...route, requestId: 'stale', roundId: 'old' },
+    )).toEqual([
+      expect.objectContaining({ result: 'rejected', code: 'on-cooldown' }),
+      expect.objectContaining({ result: 'rejected', code: 'invalid-payload' }),
+      expect.objectContaining({ result: 'rejected', code: 'wrong-round' }),
+    ]);
+    expect(room.state.toJSON()).toEqual(before);
+    expect(await sendActions(host, { ...route, requestId: 'cool', intent: { kind: 'cool' } }))
+      .toEqual([expect.objectContaining({ result: 'accepted' })]);
+    await expectReadings(31, 84);
+
+    const timer = scheduled.mock.results[0]?.value;
+    if (!timer) throw new Error('Expected the round timer');
+    for (let tick = 0; tick < 6; tick++) timer.tick(1_000);
+    expect(await sendActions(host, route)).toEqual([acceptedRoute]);
+    await expectReadings(37, 78);
+    expect(await sendActions(guest, route)).toEqual([acceptedRoute]);
+    await expectReadings(38, 96);
+    expect(await sendActions(host, { ...route, requestId: 'fresh' }))
+      .toEqual([expect.objectContaining({ result: 'accepted' })]);
+    await expectReadings(39, 100);
+  } finally {
+    await harness.close();
+  }
+});
 
 async function ready(client: ClientRoom, role: string) {
   const replies = await sendActions(client,

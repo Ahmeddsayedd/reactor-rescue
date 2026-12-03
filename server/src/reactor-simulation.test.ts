@@ -1,7 +1,36 @@
 import { expect, it } from 'vitest';
 import {
-  advanceReactorHeat, applyReactorDamage, consumeReactorEnergy, coolReactor, initializeReactorSimulation, trySpendReactorEnergy,
+  advanceReactorHeat, applyReactorDamage, consumeReactorEnergy, coolReactor, initializeReactorSimulation,
+  routeReactorPower, trySpendReactorEnergy,
 } from './reactor-simulation.ts';
+
+it.each([
+  ['technician', 0, 0, 18, 1],
+  ['operator', 70, 40, 90, 41],
+  ['engineer', 95, 99, 100, 100],
+  ['operator', 100, 40, 100, 41],
+  ['operator', 100, 100, 100, 100],
+] as const)('routes power as %s from %i energy and %i heat', (role, energy, temperature, nextEnergy, nextHeat) => {
+  const simulation = initializeReactorSimulation();
+  Object.assign(simulation.readings, { energy, temperature });
+  expect(routeReactorPower(simulation, 'seat', role)).toBeUndefined();
+  expect(simulation.readings).toMatchObject({ energy: nextEnergy, temperature: nextHeat, integrity: 90 });
+  expect(simulation.cooldownsBySeat.get('seat')?.get('route-power')).toBe(6);
+});
+
+it('preserves simulation during route cooldown and accepts again exactly six ticks later', () => {
+  const simulation = initializeReactorSimulation();
+  simulation.readings.elapsedTicks = 10;
+  expect(routeReactorPower(simulation, 'seat', 'technician')).toBeUndefined();
+  simulation.readings.elapsedTicks = 15;
+  const before = structuredClone(simulation);
+  expect(routeReactorPower(simulation, 'seat', 'technician')).toBe('on-cooldown');
+  expect(simulation).toEqual(before);
+  simulation.readings.elapsedTicks = 16;
+  expect(routeReactorPower(simulation, 'seat', 'technician')).toBeUndefined();
+  expect(simulation.readings).toMatchObject({ energy: 100, temperature: 42 });
+  expect(simulation.cooldownsBySeat.get('seat')?.get('route-power')).toBe(22);
+});
 
 it.each([0, 5])('spends the last six energy when cooling from temperature %i', (temperature) => {
   const simulation = initializeReactorSimulation();

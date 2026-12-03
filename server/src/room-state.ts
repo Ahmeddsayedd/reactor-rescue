@@ -1,5 +1,7 @@
 import { schema, t, type SchemaType } from '@colyseus/schema';
-import { DEFAULT_CREW_SIZE, type CrewSize, type PlayerRole, type RoundId, type RoundPhase } from '../../shared/src/multiplayer.ts';
+import {
+  DEFAULT_CREW_SIZE, type CooperationRequestId, type CrewSize, type PlayerRole, type RoundId, type RoundPhase,
+} from '../../shared/src/multiplayer.ts';
 import { initialReactorReadings } from './reactor-simulation.ts';
 
 export const CrewSeatState = schema({
@@ -11,6 +13,12 @@ export const CrewSeatState = schema({
   playerId: t.string().optional(),
   joinOrder: t.uint32().optional(),
 }, 'CrewSeatState');
+
+export const CoordinatedRepairRequestState = schema({
+  id: t.string<CooperationRequestId>().default(''),
+  requestingSeatId: t.string().default(''),
+  lastEligibleTick: t.uint16().default(0),
+}, 'CoordinatedRepairRequestState');
 
 /** Public state written by the server. Roster keys identify seats, not sessions. */
 export const SynchronizedRoomState = schema({
@@ -26,5 +34,7 @@ export const SynchronizedRoomState = schema({
   crewSize: t.uint8<CrewSize>().default(DEFAULT_CREW_SIZE),
   hostSeatId: t.string().optional(),
   lobbyReady: t.boolean().default(false),
+  cooperationComplete: t.boolean().default(false),
+  coordinatedRepairRequest: t.ref(CoordinatedRepairRequestState).optional(),
 }, 'SynchronizedRoomState');
 export type SynchronizedRoomState = SchemaType<typeof SynchronizedRoomState>;

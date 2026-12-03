@@ -1,8 +1,49 @@
 import { expect, it } from 'vitest';
 import {
-  advanceReactorHeat, applyReactorDamage, consumeReactorEnergy, coolReactor, initializeReactorSimulation,
-  repairReactor, routeReactorPower, trySpendReactorEnergy,
+  advanceReactorHeat, applyReactorDamage, confirmCoordinatedRepair, consumeReactorEnergy, coolReactor,
+  expireCoordinatedRepair, initializeReactorSimulation, repairReactor, requestCoordinatedRepair,
+  routeReactorPower, trySpendReactorEnergy,
 } from './reactor-simulation.ts';
+
+it.each([['engineer', 8, 40, 56], ['commander', 10, 100, 100]] as const)(
+  'allows a distinct seat to confirm a %s request at its inclusive %i-tick boundary',
+  (role, window, integrity, finalIntegrity) => {
+    const simulation = initializeReactorSimulation();
+    Object.assign(simulation.readings, { elapsedTicks: 20, energy: 8, integrity });
+    expect(requestCoordinatedRepair(simulation, 'origin', role, 'request')).toBeUndefined();
+    expect(simulation.cooperation.request).toEqual({ id: 'request', requestingSeatId: 'origin', lastEligibleTick: 20 + window });
+    expect(simulation.cooldownsBySeat.get('origin')?.get('request-coordinated-repair')).toBe(26);
+    expect(simulation.readings.energy).toBe(8);
+    simulation.readings.elapsedTicks += window;
+    expireCoordinatedRepair(simulation);
+    expect(confirmCoordinatedRepair(simulation, 'other', 'request')).toBeUndefined();
+    expect(simulation.readings).toMatchObject({ integrity: finalIntegrity, energy: 0 });
+    expect(simulation.cooperation).toEqual({ request: null, complete: true });
+  },
+);
+
+it('preserves pending cooperation on rejected confirmations and cannot confirm expired or superseded IDs', () => {
+  const simulation = initializeReactorSimulation();
+  simulation.readings.energy = 7;
+  expect(requestCoordinatedRepair(simulation, 'origin', 'technician', 'first')).toBeUndefined();
+  const before = structuredClone(simulation);
+  expect(confirmCoordinatedRepair(simulation, 'origin', 'first')).toBe('same-seat');
+  expect(confirmCoordinatedRepair(simulation, 'other', 'wrong')).toBe('repair-request-not-active');
+  expect(confirmCoordinatedRepair(simulation, 'other', 'first')).toBe('insufficient-energy');
+  expect(simulation).toEqual(before);
+
+  simulation.readings.elapsedTicks = 9;
+  simulation.readings.energy = 8;
+  const expired = structuredClone(simulation);
+  expect(confirmCoordinatedRepair(simulation, 'other', 'first')).toBe('repair-request-not-active');
+  expect(simulation).toEqual(expired);
+  expireCoordinatedRepair(simulation);
+  expect(simulation.cooperation).toEqual({ request: null, complete: false });
+  expect(requestCoordinatedRepair(simulation, 'origin', 'technician', 'second')).toBeUndefined();
+  const reopened = structuredClone(simulation);
+  expect(confirmCoordinatedRepair(simulation, 'other', 'first')).toBe('repair-request-not-active');
+  expect(simulation).toEqual(reopened);
+});
 
 it.each([
   ['engineer', 40, 50],

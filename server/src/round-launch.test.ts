@@ -222,6 +222,82 @@ it('synchronizes repairs with cooling and power routing and rejects spoofed or d
   }
 });
 
+it('synchronizes coordinated repair, isolates rooms, and rejects self-assists and retries without extra effects', async () => {
+  const harness = await startMultiplayerHarness({});
+  try {
+    const host = await harness.createRoom<SynchronizedRoomState>(REACTOR_RESCUE_ROOM);
+    const guest = await harness.joinRoom<SynchronizedRoomState>(host.roomId);
+    const solo = await harness.createRoom<SynchronizedRoomState>(REACTOR_RESCUE_ROOM);
+    const { room, scheduled } = controlRoomClock(host);
+    const { room: soloRoom, scheduled: soloScheduled } = controlRoomClock(solo);
+    await ready(host, 'commander');
+    await ready(guest, 'technician');
+    await ready(solo, 'engineer');
+    await sendActions(host, launch);
+    await sendActions(solo, launch);
+    const { roundId } = room.state;
+    const soloRoundId = soloRoom.state.roundId;
+    if (!roundId || !soloRoundId) throw new Error('Expected two active rounds');
+
+    const open = { scope: 'round', roundId, requestId: 'open', intent: { kind: 'request-coordinated-repair' } } as const;
+    expect(await sendActions(host, open, open))
+      .toEqual([expect.objectContaining({ result: 'accepted' }), expect.objectContaining({ result: 'accepted' })]);
+    const pending = room.state.coordinatedRepairRequest;
+    if (!pending) throw new Error('Expected a pending repair request');
+    expect(pending.toJSON()).toEqual({ id: expect.any(String), requestingSeatId: room.state.hostSeatId, lastEligibleTick: 10 });
+    await Promise.all([host, guest].map((client) => waitForRoomState(client, (state) =>
+      state.coordinatedRepairRequest?.id === pending.id && state.coordinatedRepairRequest.lastEligibleTick === 10)));
+
+    const confirm = {
+      scope: 'round', roundId, requestId: 'confirm',
+      intent: { kind: 'confirm-coordinated-repair', cooperationRequestId: pending.id },
+    } as const;
+    const before = room.state.toJSON();
+    expect(await sendActions(host, confirm)).toEqual([expect.objectContaining({ code: 'same-seat' })]);
+    expect(await sendActions(guest, { ...open, requestId: 'other-open' }))
+      .toEqual([expect.objectContaining({ code: 'repair-request-already-open' })]);
+    expect(room.state.toJSON()).toEqual(before);
+    const otherBefore = soloRoom.state.toJSON();
+    expect(await sendActions(solo, { ...confirm, roundId: soloRoundId }))
+      .toEqual([expect.objectContaining({ code: 'repair-request-not-active' })]);
+    expect(soloRoom.state.toJSON()).toEqual(otherBefore);
+
+    const timer = scheduled.mock.results[0]?.value;
+    if (!timer) throw new Error('Expected the round timer');
+    for (let tick = 0; tick < 10; tick++) timer.tick(1_000);
+    const accepted = { scope: 'round', roundId, requestId: 'confirm', result: 'accepted' };
+    expect(await sendActions(guest, confirm, confirm)).toEqual([accepted, accepted]);
+    await Promise.all([host, guest].map((client) => waitForRoomState(client, (state) =>
+      state.cooperationComplete && !state.coordinatedRepairRequest && state.energy === 52 && state.integrity === 100)));
+    const after = room.state.toJSON();
+    expect(await sendActions(guest, { ...confirm, requestId: 'another-confirm' }, { ...open, requestId: 'another-open' }))
+      .toEqual([
+        expect.objectContaining({ code: 'cooperation-already-complete' }),
+        expect.objectContaining({ code: 'cooperation-already-complete' }),
+      ]);
+    expect(room.state.toJSON()).toEqual(after);
+    expect(soloRoom.state.toJSON()).toEqual(otherBefore);
+
+    expect(await sendActions(solo, { ...open, roundId: soloRoundId }))
+      .toEqual([expect.objectContaining({ result: 'accepted' })]);
+    const soloPending = await waitForRoomState(solo, (state) => state.coordinatedRepairRequest?.lastEligibleTick === 8);
+    const soloRequestId = soloPending.coordinatedRepairRequest?.id;
+    expect(soloRequestId).toBeDefined();
+    expect(await sendActions(solo, {
+      ...confirm, roundId: soloRoundId, requestId: 'self',
+      intent: { ...confirm.intent, cooperationRequestId: soloRequestId },
+    })).toEqual([expect.objectContaining({ code: 'same-seat' })]);
+    const soloTimer = soloScheduled.mock.results[0]?.value;
+    if (!soloTimer) throw new Error('Expected the solo round timer');
+    for (let tick = 0; tick < 9; tick++) soloTimer.tick(1_000);
+    await waitForRoomState(solo, (state) =>
+      state.elapsedTicks === 9 && !state.coordinatedRepairRequest && !state.cooperationComplete);
+    expect(room.state.toJSON()).toEqual(after);
+  } finally {
+    await harness.close();
+  }
+});
+
 async function ready(client: ClientRoom, role: string) {
   const replies = await sendActions(client,
     { requestId: 'role', intent: { kind: 'select-role', role } },

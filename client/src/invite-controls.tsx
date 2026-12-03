@@ -68,11 +68,16 @@ export function InviteControls({ page }: { page: URL }) {
           const seat = state.crew[seatId];
           return seat && <li key={seatId}>
             <span>{seat.displayName}{seatId === state.hostSeatId && ' · Host'}{seat.role && ` · ${roleLabels[seat.role]}`}</span>
-            <span>{seat.connected ? `Connected · ${seat.ready ? 'Ready' : 'Not ready'}` : 'Disconnected'}</span>
+            <span>{seat.isBot ? 'Bot · Ready' : seat.connected ? `Connected · ${seat.ready ? 'Ready' : 'Not ready'}` : 'Disconnected'}</span>
+            {seat.isBot && state.phase === 'lobby' && !hostBlock && <button type="button"
+              aria-label={`Remove ${seat.displayName}`}
+              onClick={() => sendLobbyIntent({ kind: 'remove-bot', botSeatId: seatId })}>Remove</button>}
           </li>;
         })}
       </ul>}
       {state?.phase === 'lobby' && state.orderedSeatIds.length > 0 && <>
+        {!hostBlock && <button type="button" disabled={state.orderedSeatIds.length >= state.crewSize}
+          onClick={() => sendLobbyIntent({ kind: 'add-bot' })}>Add bot</button>}
         <div className="lobby-options" role="group" aria-label="Choose a specialty">
           {PLAYER_ROLES.map((role) => <button key={role} type="button"
             disabled={Object.values(state.crew).some((seat) => seat.role === role)}
@@ -98,7 +103,8 @@ export function InviteControls({ page }: { page: URL }) {
         ? 'That specialty was taken. Choose another.'
         : rejection === 'role-required'
           ? 'Choose a specialty before marking yourself ready.'
-          : rejection === 'host-required' ? 'Only the host can start the round.'
+          : rejection === 'host-required' ? 'Only the host can make that change.'
+            : rejection === 'room-full' ? 'All crew seats are occupied or reserved.'
             : rejection === 'lobby-not-ready' ? 'Every human player must choose a specialty and mark ready.'
               : 'Could not update your lobby settings. Try again in the lobby.'}</p>}
       {code && state?.phase === 'lobby' && <ShareInvite link={createInviteLink(page, code)} />}

@@ -3,8 +3,8 @@ import { matchMaker, Room, ServerError, type Client, type Delayed } from '@colys
 import {
   ACTION_ACKNOWLEDGEMENT_MESSAGE, ACTION_MESSAGE, ADMISSION_UNAVAILABLE_MATCHMAKE_CODE,
   DEFAULT_CREW_SIZE, IDENTITY_CLAIM_MATCHMAKE_CODE, INVALID_CAPACITY_MATCHMAKE_CODE, ROOM_FULL_MATCHMAKE_CODE,
-  MULTIPLAYER_PROTOCOL_VERSION, PROTOCOL_INCOMPATIBLE_MATCHMAKE_CODE, YOUR_SEAT_MESSAGE,
-  type ActionAcknowledgement, type ActionRejectionCode, type PlayerRole,
+  MULTIPLAYER_PROTOCOL_VERSION, PLAYER_ROLES, PROTOCOL_INCOMPATIBLE_MATCHMAKE_CODE, YOUR_SEAT_MESSAGE,
+  type ActionAcknowledgement, type ActionRejectionCode, type BotSeatOrigin, type PlayerRole,
 } from '../../shared/src/multiplayer.ts';
 import { hasIdentityClaim, isActionId, isPlayerRole, isRecord } from './action-validation.ts';
 import { validateDisplayName } from './display-name.ts';
@@ -39,7 +39,9 @@ export class ReactorRescueRoom extends Room<{ state: SynchronizedRoomState }> {
     if (!isRecord(options) || options.protocolVersion !== MULTIPLAYER_PROTOCOL_VERSION) {
       throw new ServerError(PROTOCOL_INCOMPATIBLE_MATCHMAKE_CODE, 'protocol-incompatible');
     }
-    if (hasIdentityClaim(options)) throw new ServerError(IDENTITY_CLAIM_MATCHMAKE_CODE, 'identity-claim-not-allowed');
+    if (hasIdentityClaim(options) || Object.hasOwn(options, 'botSeatId')) {
+      throw new ServerError(IDENTITY_CLAIM_MATCHMAKE_CODE, 'identity-claim-not-allowed');
+    }
     return true;
   }
 
@@ -197,6 +199,12 @@ export class ReactorRescueRoom extends Room<{ state: SynchronizedRoomState }> {
     if (!seatId || !seat) return 'seat-not-eligible';
 
     switch (intent.kind) {
+      case 'add-bot':
+        if (Object.keys(intent).length !== 1) return 'invalid-payload';
+        return this.#addLobbyBot(client);
+      case 'remove-bot':
+        if (Object.keys(intent).length !== 2 || !isActionId(intent.botSeatId)) return 'invalid-payload';
+        return this.#removeLobbyBot(client, intent.botSeatId);
       case 'set-display-name': {
         if (!Object.keys(intent).every((key) => key === 'kind' || key === 'displayName')) return 'invalid-payload';
         const name = validateDisplayName(intent.displayName);
@@ -234,6 +242,35 @@ export class ReactorRescueRoom extends Room<{ state: SynchronizedRoomState }> {
     }
   }
 
+  #addBotSeat(role: PlayerRole, botOrigin: BotSeatOrigin) {
+    const joinOrder = this.#nextJoinOrder++;
+    this.state.crew.set(randomUUID(), new CrewSeatState({
+      playerId: randomUUID(), displayName: `Bot ${joinOrder}`, role, isBot: true, ready: true, joinOrder, botOrigin,
+    }));
+  }
+
+  #botCount() {
+    return [...this.state.crew.values()].filter((seat) => seat.isBot).length;
+  }
+
+  async #addLobbyBot(client: Client): Promise<ActionRejectionCode | undefined> {
+    if (!this.isHost(client)) return 'host-required';
+    // Colyseus counts connected humans and unconsumed reservations against the current human limit.
+    if (this.hasReachedMaxClients() || this.state.crew.size >= this.state.crewSize) return 'room-full';
+    const assigned = new Set([...this.state.crew.values()].map((seat) => seat.role));
+    const role = PLAYER_ROLES.find((candidate) => !assigned.has(candidate));
+    if (!role) return 'role-unavailable';
+    this.#addBotSeat(role, 'lobby');
+    await this.setMatchmaking({ maxClients: this.state.crewSize - this.#botCount() });
+  }
+
+  async #removeLobbyBot(client: Client, seatId: string): Promise<ActionRejectionCode | undefined> {
+    if (!this.isHost(client)) return 'host-required';
+    if (!this.state.crew.get(seatId)?.isBot) return 'bot-not-found';
+    this.state.crew.delete(seatId);
+    await this.setMatchmaking({ maxClients: this.state.crewSize - this.#botCount() });
+  }
+
   #launchRound(client: Client): ActionRejectionCode | undefined {
     if (!this.isHost(client)) return 'host-required';
     if (!this.isLobbyReady()) return 'lobby-not-ready';
@@ -243,7 +280,7 @@ export class ReactorRescueRoom extends Room<{ state: SynchronizedRoomState }> {
 
     const specialties = new Set<PlayerRole>();
     for (const seat of crew.values()) {
-      if (seat.role === undefined) continue;
+      if (seat.role === undefined) return 'role-required';
       if (!isPlayerRole(seat.role)) return 'invalid-role';
       if (specialties.has(seat.role)) return 'role-unavailable';
       specialties.add(seat.role);
@@ -251,6 +288,10 @@ export class ReactorRescueRoom extends Room<{ state: SynchronizedRoomState }> {
 
     // Keep validation and the phase change synchronous. The phase gates both launch and admission.
     const simulation = initializeReactorSimulation();
+    const vacancies = crewSize - crew.size;
+    for (const role of PLAYER_ROLES.filter((candidate) => !specialties.has(candidate)).slice(0, vacancies)) {
+      this.#addBotSeat(role, 'launch-fill');
+    }
     this.#simulation = simulation;
     this.state.roundId = randomUUID();
     Object.assign(this.state, simulation.readings);
@@ -308,10 +349,11 @@ export class ReactorRescueRoom extends Room<{ state: SynchronizedRoomState }> {
     const listing = await matchMaker.driver.findOne({ roomId: this.roomId });
     if (!listing || !this.isHost(client)) return 'host-required';
     if (this.state.phase !== 'lobby') return 'wrong-phase';
-    if (crewSize < listing.clients) return 'capacity-below-occupancy';
+    const humanCapacity = crewSize - this.#botCount();
+    if (humanCapacity < listing.clients || crewSize < this.state.crew.size) return 'capacity-below-occupancy';
 
     this.state.crewSize = crewSize;
-    await this.setMatchmaking({ maxClients: crewSize });
+    await this.setMatchmaking({ maxClients: humanCapacity });
   }
 
   onDispose() {

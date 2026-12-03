@@ -6,7 +6,9 @@ export const ACTION_MESSAGE = 'action';
 export const ACTION_ACKNOWLEDGEMENT_MESSAGE = 'action-acknowledgement';
 export const YOUR_SEAT_MESSAGE = 'your-seat';
 export const REACTOR_RESCUE_ROOM = 'reactor-rescue';
-export const MULTIPLAYER_PROTOCOL_VERSION = 5;
+export const MULTIPLAYER_PROTOCOL_VERSION = 6;
+
+export type StationIncidentKind = 'cooling-malfunction' | 'power-fluctuation' | 'structural-instability';
 
 // Colyseus propagates the numeric code through HTTP matchmaking to the SDK.
 export const PROTOCOL_INCOMPATIBLE_MATCHMAKE_CODE = 409;

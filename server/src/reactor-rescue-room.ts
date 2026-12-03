@@ -9,8 +9,8 @@ import {
 import { hasIdentityClaim, isActionId, isPlayerRole, isRecord } from './action-validation.ts';
 import { validateDisplayName } from './display-name.ts';
 import {
-  advanceReactorHeat, applyReactorDamage, armEmergencyShutdown, confirmCoordinatedRepair, confirmEmergencyShutdown,
-  consumeReactorEnergy, coolReactor, expireCooperationRequests, initializeReactorSimulation, repairReactor,
+  advanceReactorTick, armEmergencyShutdown, confirmCoordinatedRepair, confirmEmergencyShutdown,
+  coolReactor, initializeReactorSimulation, repairReactor,
   requestCoordinatedRepair, routeReactorPower,
 } from './reactor-simulation.ts';
 import type { RoomCodes } from './room-codes.ts';
@@ -252,6 +252,8 @@ export class ReactorRescueRoom extends Room<{ state: SynchronizedRoomState }> {
     this.#simulation = simulation;
     this.state.roundId = randomUUID();
     Object.assign(this.state, simulation.readings);
+    this.state.activeIncident = undefined;
+    this.state.incidentExpirationTick = undefined;
     this.#publishCooperation(simulation);
     this.state.lobbyReady = false;
     this.state.phase = 'active';
@@ -265,21 +267,18 @@ export class ReactorRescueRoom extends Room<{ state: SynchronizedRoomState }> {
       return;
     }
 
-    this.state.elapsedTicks = ++simulation.readings.elapsedTicks;
-    expireCooperationRequests(simulation);
-    advanceReactorHeat(simulation);
-    consumeReactorEnergy(simulation);
-    applyReactorDamage(simulation);
-    this.state.temperature = simulation.readings.temperature;
-    this.state.energy = simulation.readings.energy;
-    this.state.integrity = simulation.readings.integrity;
+    advanceReactorTick(simulation);
+    Object.assign(this.state, simulation.readings);
     if (simulation.readings.elapsedTicks === simulation.readings.durationTicks) {
       this.state.phase = 'expired';
       simulation.cooperation.request = null;
       simulation.shutdown.request = null;
+      simulation.activeIncident = undefined;
       simulation.acknowledgementsBySeat.clear();
       this.#stopRoundTimer();
     }
+    this.state.activeIncident = simulation.activeIncident?.kind;
+    this.state.incidentExpirationTick = simulation.activeIncident?.expirationTick;
     this.#publishCooperation(simulation);
   }
 

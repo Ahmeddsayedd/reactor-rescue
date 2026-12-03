@@ -89,6 +89,8 @@ The server records the requesting seat ID. A confirmation must reference that re
 
 ## Deterministic step and outcome
 
+The round dispatcher checks request shape, the current round and phase, and the eligibility and specialty of the server-resolved seat. Human requests resolve through the live connection. A future bot scheduler can supply its server-owned seat to the same dispatcher. Gameplay handlers will own action-specific validation and effects. Until a handler exists for an intent, the room rejects it without changing simulation state.
+
 1. Advance the logical tick. Expire any request whose last eligible tick has passed. Process intents queued before the step began in server receipt order. Requests arriving during a step wait for the next one.
 2. Resolve the actor from the connection or bot seat. Use the same dispatcher for both. Check payload, round ID, phase, seat ownership, request ID, cooldown, cost, and action preconditions against the latest state. Repeated request IDs for the same seat and round return the prior result without reapplying effects. Apply accepted effects atomically and acknowledge them. Rejections may return a reason and do not change gameplay state.
 3. Apply drift and then damage using the resulting temperature and energy. Resolve outcomes in this order:

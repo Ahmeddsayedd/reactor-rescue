@@ -31,6 +31,7 @@ it('preserves the stable role and rejection vocabularies', () => {
     'room-full', 'capacity-below-occupancy', 'bot-not-found', 'role-required', 'role-unavailable',
     'lobby-not-ready', 'on-cooldown', 'insufficient-energy', 'repair-request-already-open',
     'repair-request-not-active', 'same-seat', 'cooperation-already-complete',
+    'shutdown-temperature-too-low', 'shutdown-request-already-open', 'shutdown-request-not-active', 'shutdown-already-used',
     'invalid-display-name', 'display-name-too-long', 'identity-claim-not-allowed', 'invalid-capacity', 'invalid-role',
   ]);
 });

@@ -17,9 +17,11 @@ function parseRoundIntent(intent: Record<string, unknown>): RoundIntent | undefi
     case 'route-power':
     case 'repair':
     case 'request-coordinated-repair':
+    case 'arm-emergency-shutdown':
       if (Object.keys(intent).length === 1) return { kind };
       return;
     case 'confirm-coordinated-repair':
+    case 'confirm-emergency-shutdown':
       if (Object.keys(intent).length === 2 && isActionId(intent.cooperationRequestId)) {
         return { kind, cooperationRequestId: intent.cooperationRequestId };
       }

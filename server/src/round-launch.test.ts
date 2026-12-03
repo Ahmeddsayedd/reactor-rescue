@@ -298,6 +298,80 @@ it('synchronizes coordinated repair, isolates rooms, and rejects self-assists an
   }
 });
 
+it('synchronizes emergency shutdown across clients and isolates requests by room and round', async () => {
+  const harness = await startMultiplayerHarness({});
+  try {
+    const host = await harness.createRoom<SynchronizedRoomState>(REACTOR_RESCUE_ROOM);
+    const guest = await harness.joinRoom<SynchronizedRoomState>(host.roomId);
+    const solo = await harness.createRoom<SynchronizedRoomState>(REACTOR_RESCUE_ROOM);
+    const { room, scheduled } = controlRoomClock(host);
+    const { room: soloRoom, scheduled: soloScheduled } = controlRoomClock(solo);
+    await ready(host, 'commander');
+    await ready(guest, 'technician');
+    await ready(solo, 'operator');
+    await sendActions(host, launch);
+    await sendActions(solo, launch);
+    const { roundId } = room.state;
+    const soloRoundId = soloRoom.state.roundId;
+    const timer = scheduled.mock.results[0]?.value;
+    const soloTimer = soloScheduled.mock.results[0]?.value;
+    if (!roundId || !soloRoundId || !timer || !soloTimer) throw new Error('Expected two active rounds');
+
+    const arm = { scope: 'round', roundId, requestId: 'arm', intent: { kind: 'arm-emergency-shutdown' } } as const;
+    for (let tick = 0; tick < 39; tick++) timer.tick(1_000);
+    expect(await sendActions(host, { ...arm, requestId: 'cold' }))
+      .toEqual([expect.objectContaining({ code: 'shutdown-temperature-too-low' })]);
+    timer.tick(1_000);
+    expect(await sendActions(host, arm, { ...arm, requestId: 'repair', intent: { kind: 'request-coordinated-repair' } }))
+      .toEqual([expect.objectContaining({ result: 'accepted' }), expect.objectContaining({ result: 'accepted' })]);
+    const request = room.state.emergencyShutdownRequest;
+    const repairId = room.state.coordinatedRepairRequest?.id;
+    if (!request || !repairId) throw new Error('Expected two pending cooperative requests');
+    expect(request.lastEligibleTick).toBe(49);
+    expect(request.id).not.toBe(repairId);
+    await Promise.all([host, guest].map((client) => waitForRoomState(client, (state) =>
+      state.emergencyShutdownRequest?.id === request.id && state.emergencyShutdownRequest.lastEligibleTick === 49)));
+
+    const confirm = {
+      scope: 'round', roundId, requestId: 'confirm',
+      intent: { kind: 'confirm-emergency-shutdown', cooperationRequestId: request.id },
+    } as const;
+    const before = room.state.toJSON();
+    expect(await sendActions(host, confirm)).toEqual([expect.objectContaining({ code: 'same-seat' })]);
+    expect(await sendActions(guest, { ...confirm, roundId: soloRoundId }))
+      .toEqual([expect.objectContaining({ code: 'wrong-round' })]);
+    expect(await sendActions(guest, { ...confirm, intent: { ...confirm.intent, seatId: room.state.hostSeatId } }))
+      .toEqual([expect.objectContaining({ code: 'identity-claim-not-allowed' })]);
+    expect(room.state.toJSON()).toEqual(before);
+    expect(await sendActions(solo, { ...confirm, roundId: soloRoundId }))
+      .toEqual([expect.objectContaining({ code: 'shutdown-request-not-active' })]);
+
+    for (let tick = 40; tick < 49; tick++) timer.tick(1_000);
+    const integrity = room.state.integrity;
+    const accepted = { scope: 'round', roundId, requestId: 'confirm', result: 'accepted' };
+    expect(await sendActions(guest, confirm, confirm)).toEqual([accepted, accepted]);
+    await Promise.all([host, guest].map((client) => waitForRoomState(client, (state) =>
+      state.phase === 'active' && state.emergencyShutdownUsed && !state.emergencyShutdownRequest
+      && state.temperature === 59 && state.energy === 9 && state.integrity === integrity
+      && !state.cooperationComplete && state.coordinatedRepairRequest?.id === repairId)));
+    const after = room.state.toJSON();
+    expect(await sendActions(guest, { ...confirm, requestId: 'again' }))
+      .toEqual([expect.objectContaining({ code: 'shutdown-already-used' })]);
+    expect(room.state.toJSON()).toEqual(after);
+
+    for (let tick = 0; tick < 179; tick++) soloTimer.tick(1_000);
+    expect(await sendActions(solo, { ...arm, roundId: soloRoundId }))
+      .toEqual([expect.objectContaining({ result: 'accepted' })]);
+    await waitForRoomState(solo, (state) => state.emergencyShutdownRequest?.lastEligibleTick === 185);
+    soloTimer.tick(1_000);
+    await waitForRoomState(solo, (state) =>
+      state.phase === 'expired' && !state.emergencyShutdownRequest && !state.emergencyShutdownUsed);
+    expect(room.state.toJSON()).toEqual(after);
+  } finally {
+    await harness.close();
+  }
+});
+
 async function ready(client: ClientRoom, role: string) {
   const replies = await sendActions(client,
     { requestId: 'role', intent: { kind: 'select-role', role } },

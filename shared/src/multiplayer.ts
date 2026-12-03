@@ -6,7 +6,7 @@ export const ACTION_MESSAGE = 'action';
 export const ACTION_ACKNOWLEDGEMENT_MESSAGE = 'action-acknowledgement';
 export const YOUR_SEAT_MESSAGE = 'your-seat';
 export const REACTOR_RESCUE_ROOM = 'reactor-rescue';
-export const MULTIPLAYER_PROTOCOL_VERSION = 4;
+export const MULTIPLAYER_PROTOCOL_VERSION = 5;
 
 // Colyseus propagates the numeric code through HTTP matchmaking to the SDK.
 export const PROTOCOL_INCOMPATIBLE_MATCHMAKE_CODE = 409;
@@ -29,7 +29,7 @@ export type ConnectionErrorCode =
 /** Client-generated key. The server deduplicates round actions per seat and round. */
 export type ActionRequestId = string;
 export type RoundId = string;
-/** Server-issued ID of the current repair request, distinct from the sender's action ID. */
+/** Server-issued ID of a pending cooperative action, distinct from the sender's action ID. */
 export type CooperationRequestId = string;
 
 export type LobbyIntent =
@@ -47,7 +47,9 @@ export type RoundIntent =
   | { kind: 'route-power' }
   | { kind: 'repair' }
   | { kind: 'request-coordinated-repair' }
-  | { kind: 'confirm-coordinated-repair'; cooperationRequestId: CooperationRequestId };
+  | { kind: 'confirm-coordinated-repair'; cooperationRequestId: CooperationRequestId }
+  | { kind: 'arm-emergency-shutdown' }
+  | { kind: 'confirm-emergency-shutdown'; cooperationRequestId: CooperationRequestId };
 
 type LobbyRequestIdentity = { scope: 'lobby'; requestId: ActionRequestId };
 type RoundRequestIdentity = { scope: 'round'; requestId: ActionRequestId; roundId: RoundId };
@@ -77,6 +79,10 @@ export const ACTION_REJECTION_CODES = [
   'repair-request-not-active',
   'same-seat',
   'cooperation-already-complete',
+  'shutdown-temperature-too-low',
+  'shutdown-request-already-open',
+  'shutdown-request-not-active',
+  'shutdown-already-used',
   'invalid-display-name',
   'display-name-too-long',
   'identity-claim-not-allowed',

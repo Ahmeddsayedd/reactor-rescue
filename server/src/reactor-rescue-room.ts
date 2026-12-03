@@ -9,11 +9,12 @@ import {
 import { hasIdentityClaim, isActionId, isPlayerRole, isRecord } from './action-validation.ts';
 import { validateDisplayName } from './display-name.ts';
 import {
-  advanceReactorHeat, applyReactorDamage, confirmCoordinatedRepair, consumeReactorEnergy, coolReactor,
-  expireCoordinatedRepair, initializeReactorSimulation, repairReactor, requestCoordinatedRepair, routeReactorPower,
+  advanceReactorHeat, applyReactorDamage, armEmergencyShutdown, confirmCoordinatedRepair, confirmEmergencyShutdown,
+  consumeReactorEnergy, coolReactor, expireCooperationRequests, initializeReactorSimulation, repairReactor,
+  requestCoordinatedRepair, routeReactorPower,
 } from './reactor-simulation.ts';
 import type { RoomCodes } from './room-codes.ts';
-import { CoordinatedRepairRequestState, CrewSeatState, SynchronizedRoomState } from './room-state.ts';
+import { CooperationRequestState, CrewSeatState, SynchronizedRoomState } from './room-state.ts';
 import { dispatchRoundAction, type RoundActionSource } from './round-action-dispatcher.ts';
 
 function isCrewSize(value: unknown) {
@@ -155,20 +156,30 @@ export class ReactorRescueRoom extends Room<{ state: SynchronizedRoomState }> {
         intent.kind === 'confirm-coordinated-repair'
           ? confirmCoordinatedRepair(simulation, seatId, intent.cooperationRequestId)
           : 'invalid-payload',
+      'arm-emergency-shutdown': ({ seatId, role, action }) =>
+        armEmergencyShutdown(simulation, seatId, role, `${action.roundId}:shutdown:${simulation.readings.elapsedTicks}`),
+      'confirm-emergency-shutdown': ({ seatId, action: { intent } }) =>
+        intent.kind === 'confirm-emergency-shutdown'
+          ? confirmEmergencyShutdown(simulation, seatId, intent.cooperationRequestId)
+          : 'invalid-payload',
     });
     if (!rejection && simulation) {
       this.state.temperature = simulation.readings.temperature;
       this.state.energy = simulation.readings.energy;
       this.state.integrity = simulation.readings.integrity;
-      this.#publishCooperation(simulation.cooperation);
+      this.#publishCooperation(simulation);
     }
     return rejection;
   }
 
-  #publishCooperation({ complete, request }: ReturnType<typeof initializeReactorSimulation>['cooperation']) {
-    this.state.cooperationComplete = complete;
-    if (this.state.coordinatedRepairRequest?.id !== request?.id) {
-      this.state.coordinatedRepairRequest = request ? new CoordinatedRepairRequestState(request) : undefined;
+  #publishCooperation({ cooperation, shutdown }: ReturnType<typeof initializeReactorSimulation>) {
+    this.state.cooperationComplete = cooperation.complete;
+    if (this.state.coordinatedRepairRequest?.id !== cooperation.request?.id) {
+      this.state.coordinatedRepairRequest = cooperation.request ? new CooperationRequestState(cooperation.request) : undefined;
+    }
+    this.state.emergencyShutdownUsed = shutdown.used;
+    if (this.state.emergencyShutdownRequest?.id !== shutdown.request?.id) {
+      this.state.emergencyShutdownRequest = shutdown.request ? new CooperationRequestState(shutdown.request) : undefined;
     }
   }
 
@@ -241,7 +252,7 @@ export class ReactorRescueRoom extends Room<{ state: SynchronizedRoomState }> {
     this.#simulation = simulation;
     this.state.roundId = randomUUID();
     Object.assign(this.state, simulation.readings);
-    this.#publishCooperation(simulation.cooperation);
+    this.#publishCooperation(simulation);
     this.state.lobbyReady = false;
     this.state.phase = 'active';
     this.#roundTimer = this.clock.setInterval(() => this.#advanceRound(), 1_000);
@@ -255,7 +266,7 @@ export class ReactorRescueRoom extends Room<{ state: SynchronizedRoomState }> {
     }
 
     this.state.elapsedTicks = ++simulation.readings.elapsedTicks;
-    expireCoordinatedRepair(simulation);
+    expireCooperationRequests(simulation);
     advanceReactorHeat(simulation);
     consumeReactorEnergy(simulation);
     applyReactorDamage(simulation);
@@ -265,10 +276,11 @@ export class ReactorRescueRoom extends Room<{ state: SynchronizedRoomState }> {
     if (simulation.readings.elapsedTicks === simulation.readings.durationTicks) {
       this.state.phase = 'expired';
       simulation.cooperation.request = null;
+      simulation.shutdown.request = null;
       simulation.acknowledgementsBySeat.clear();
       this.#stopRoundTimer();
     }
-    this.#publishCooperation(simulation.cooperation);
+    this.#publishCooperation(simulation);
   }
 
   #stopRoundTimer() {

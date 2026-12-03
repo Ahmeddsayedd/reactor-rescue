@@ -6,7 +6,7 @@ export const ACTION_MESSAGE = 'action';
 export const ACTION_ACKNOWLEDGEMENT_MESSAGE = 'action-acknowledgement';
 export const YOUR_SEAT_MESSAGE = 'your-seat';
 export const REACTOR_RESCUE_ROOM = 'reactor-rescue';
-export const MULTIPLAYER_PROTOCOL_VERSION = 2;
+export const MULTIPLAYER_PROTOCOL_VERSION = 3;
 
 // Colyseus propagates the numeric code through HTTP matchmaking to the SDK.
 export const PROTOCOL_INCOMPATIBLE_MATCHMAKE_CODE = 409;
@@ -61,6 +61,8 @@ export const ACTION_REJECTION_CODES = [
   'invalid-payload',
   'wrong-phase',
   'wrong-round',
+  'request-id-conflict',
+  'action-history-full',
   'seat-not-eligible',
   'host-required',
   'room-full',

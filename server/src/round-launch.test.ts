@@ -32,15 +32,18 @@ it('routes real SDK round messages through validation without applying gameplay 
   const harness = await startMultiplayerHarness({});
   try {
     const host = await harness.createRoom<SynchronizedRoomState>(REACTOR_RESCUE_ROOM);
+    const guest = await harness.joinRoom<SynchronizedRoomState>(host.roomId);
     const { room } = controlRoomClock(host);
     const request = { scope: 'round', requestId: 'gameplay', roundId: 'old', intent: { kind: 'cool' } };
     const replies: ActionAcknowledgement[] = [];
+    const guestReplies: ActionAcknowledgement[] = [];
     host.onMessage<ActionAcknowledgement>(ACTION_ACKNOWLEDGEMENT_MESSAGE, (ack) => {
       if (ack.scope === 'round') replies.push(ack);
     });
     host.send(ACTION_MESSAGE, request);
     await vi.waitFor(() => expect(replies[0]).toMatchObject({ result: 'rejected', code: 'wrong-phase' }));
     await ready(host, 'engineer');
+    await ready(guest, 'operator');
     await sendActions(host, launch);
     const roundId = room.state.roundId;
     expect(roundId).toBeDefined();
@@ -48,12 +51,23 @@ it('routes real SDK round messages through validation without applying gameplay 
     host.send(ACTION_MESSAGE, request);
     host.send(ACTION_MESSAGE, { ...request, roundId, actorId: room.state.hostSeatId });
     host.send(ACTION_MESSAGE, { ...request, roundId });
-    await vi.waitFor(() => expect(replies).toHaveLength(4));
-    expect(replies.slice(1)).toEqual([
+    host.send(ACTION_MESSAGE, { ...request, roundId });
+    host.send(ACTION_MESSAGE, { ...request, roundId, intent: { kind: 'repair' } });
+    guest.onMessage<ActionAcknowledgement>(ACTION_ACKNOWLEDGEMENT_MESSAGE, (ack) => guestReplies.push(ack));
+    await vi.waitFor(() => expect(replies).toHaveLength(6));
+    expect(guestReplies).toEqual([]);
+    expect(replies.slice(1, 4)).toEqual([
       expect.objectContaining({ result: 'rejected', code: 'wrong-round' }),
       expect.objectContaining({ result: 'rejected', code: 'identity-claim-not-allowed' }),
       expect.objectContaining({ result: 'rejected', code: 'invalid-payload' }),
     ]);
+    expect(replies[4]).toEqual(replies[3]);
+    expect(replies[5]).toEqual({
+      scope: 'round', requestId: request.requestId, roundId, result: 'rejected', code: 'request-id-conflict',
+    });
+    guest.send(ACTION_MESSAGE, { ...request, roundId, intent: { kind: 'repair' } });
+    await vi.waitFor(() => expect(guestReplies).toEqual([replies[3]]));
+    expect(replies).toHaveLength(6);
     expect(room.state.toJSON()).toEqual(before);
   } finally {
     await harness.close();

@@ -1,5 +1,5 @@
 import { expect, it, vi } from 'vitest';
-import { dispatchRoundAction } from './round-action-dispatcher.ts';
+import { dispatchRoundAction, type RoundActionHistory } from './round-action-dispatcher.ts';
 import { CrewSeatState, SynchronizedRoomState } from './room-state.ts';
 
 const request = { scope: 'round', roundId: 'live', requestId: 'action-1', intent: { kind: 'cool' } };
@@ -16,8 +16,9 @@ function activeRoom() {
 it('dispatches both server-resolved actor types through the same handler', () => {
   const state = activeRoom();
   const cool = vi.fn();
-  expect(dispatchRoundAction(state, human, request, { cool })).toBeUndefined();
-  expect(dispatchRoundAction(state, bot, request, { cool })).toBeUndefined();
+  const history: RoundActionHistory = new Map();
+  expect(dispatchRoundAction(state, human, request, history, { cool })).toBeUndefined();
+  expect(dispatchRoundAction(state, bot, request, history, { cool })).toBeUndefined();
   expect(cool.mock.calls).toEqual([
     [{ seatId: human.seatId, role: 'engineer', action: request }],
     [{ seatId: bot.seatId, role: 'operator', action: request }],
@@ -27,6 +28,7 @@ it('dispatches both server-resolved actor types through the same handler', () =>
 it('rejects malformed, spoofed, stale, and ineligible requests before calling a handler', () => {
   const state = activeRoom();
   const cool = vi.fn();
+  const history: RoundActionHistory = new Map();
   const snapshot = state.toJSON();
   const cases = [
     [human, null, 'invalid-payload'],
@@ -43,16 +45,60 @@ it('rejects malformed, spoofed, stale, and ineligible requests before calling a 
     [{ kind: 'bot', seatId: human.seatId }, request, 'seat-not-eligible'],
   ] as const;
   for (const [source, payload, rejection] of cases) {
-    expect(dispatchRoundAction(state, source, payload, { cool })).toBe(rejection);
+    expect(dispatchRoundAction(state, source, payload, history, { cool })).toBe(rejection);
   }
-  expect(dispatchRoundAction(state, human, request)).toBe('invalid-payload');
+  expect(history.size).toBe(0);
+  expect(dispatchRoundAction(state, human, request, history)).toBe('invalid-payload');
   expect(state.toJSON()).toEqual(snapshot);
   state.phase = 'expired';
-  expect(dispatchRoundAction(state, human, request, { cool })).toBe('wrong-phase');
+  expect(dispatchRoundAction(state, human, request, history, { cool })).toBe('wrong-phase');
   state.phase = 'active';
   const seat = state.crew.get(human.seatId);
   if (!seat) throw new Error('Expected human seat');
   seat.role = undefined;
-  expect(dispatchRoundAction(state, human, request, { cool })).toBe('role-required');
+  expect(dispatchRoundAction(state, human, request, history, { cool })).toBe('role-required');
   expect(cool).not.toHaveBeenCalled();
+});
+
+it('replays the original result, rejects conflicting intents, and isolates rounds and seats', () => {
+  const state = activeRoom();
+  const history: RoundActionHistory = new Map();
+  const cool = vi.fn(() => {
+    state.energy -= 6;
+    return undefined;
+  });
+  const repair = vi.fn(() => 'insufficient-energy' as const);
+  const dispatch = (source = human, payload: unknown = request) =>
+    dispatchRoundAction(state, source, payload, history, { cool, repair });
+  expect(dispatch()).toBeUndefined();
+  expect(dispatch()).toBeUndefined();
+  expect(state.energy).toBe(64);
+  expect(dispatch(human, { ...request, intent: { kind: 'repair' } })).toBe('request-id-conflict');
+  expect(state.energy).toBe(64);
+  const rejected = { ...request, requestId: 'another', intent: { kind: 'repair' } };
+  expect(dispatch(human, rejected)).toBe('insufficient-energy');
+  expect(dispatch(human, rejected)).toBe('insufficient-energy');
+  expect(repair).toHaveBeenCalledTimes(1);
+  expect(dispatchRoundAction(state, bot, request, history, { cool })).toBeUndefined();
+  expect(state.energy).toBe(58);
+
+  state.roundId = 'next';
+  const nextHistory: RoundActionHistory = new Map();
+  const nextCool = vi.fn();
+  expect(dispatchRoundAction(state, human, request, nextHistory, { cool: nextCool })).toBe('wrong-round');
+  expect(dispatchRoundAction(state, human, { ...request, roundId: 'next' }, nextHistory, { cool: nextCool })).toBeUndefined();
+  expect(nextCool).toHaveBeenCalledTimes(1);
+});
+
+it('bounds history without evicting results that could be retried', () => {
+  const state = activeRoom();
+  const history: RoundActionHistory = new Map();
+  const cool = vi.fn();
+  for (let index = 0; index < 256; index++) {
+    expect(dispatchRoundAction(state, human, { ...request, requestId: String(index) }, history, { cool })).toBeUndefined();
+  }
+  expect(dispatchRoundAction(state, human, request, history, { cool })).toBe('action-history-full');
+  expect(dispatchRoundAction(state, human, { ...request, requestId: '0' }, history, { cool })).toBeUndefined();
+  expect(cool).toHaveBeenCalledTimes(256);
+  expect(history.get(human.seatId)?.size).toBe(256);
 });

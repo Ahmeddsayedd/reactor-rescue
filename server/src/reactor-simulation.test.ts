@@ -1,5 +1,32 @@
 import { expect, it } from 'vitest';
-import { advanceReactorHeat, consumeReactorEnergy, initializeReactorSimulation, trySpendReactorEnergy } from './reactor-simulation.ts';
+import { advanceReactorHeat, applyReactorDamage, consumeReactorEnergy, initializeReactorSimulation, trySpendReactorEnergy } from './reactor-simulation.ts';
+
+it.each([
+  [79, 1, 90],
+  [80, 1, 88],
+  [79, 0, 89],
+  [80, 0, 87],
+])('at temperature %i and energy %i leaves integrity at %i', (temperature, energy, integrity) => {
+  const simulation = initializeReactorSimulation();
+  Object.assign(simulation.readings, { temperature, energy });
+  expect(applyReactorDamage(simulation)).toBe(false);
+  expect(simulation.readings).toMatchObject({ temperature, energy, integrity });
+});
+
+it('clamps both integrity bounds and reports zero on and after depletion', () => {
+  const simulation = initializeReactorSimulation();
+  simulation.readings.integrity = 101;
+  expect(applyReactorDamage(simulation)).toBe(false);
+  expect(simulation.readings.integrity).toBe(100);
+
+  Object.assign(simulation.readings, { temperature: 80, energy: 0, integrity: 4 });
+  expect(applyReactorDamage(simulation)).toBe(false);
+  expect(simulation.readings.integrity).toBe(1);
+  expect(applyReactorDamage(simulation)).toBe(true);
+  expect(simulation.readings.integrity).toBe(0);
+  expect(applyReactorDamage(simulation)).toBe(true);
+  expect(simulation.readings.integrity).toBe(0);
+});
 
 it('consumes one unit per tick deterministically and holds empty reserves at zero', () => {
   const first = initializeReactorSimulation();

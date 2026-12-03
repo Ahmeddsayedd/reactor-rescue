@@ -2,6 +2,7 @@ import type { ActionAcknowledgement, ActionRequest, CooperationRequestId } from 
 
 type RoundAction = Extract<ActionRequest, { scope: 'round' }>;
 type RoundAcknowledgement = Extract<ActionAcknowledgement, { scope: 'round' }>;
+const CRITICAL_TEMPERATURE = 80;
 
 type ReactorReadings = {
   temperature: number;
@@ -40,7 +41,7 @@ export function initializeReactorSimulation() {
 export function advanceReactorHeat(simulation: ReturnType<typeof initializeReactorSimulation>) {
   const { readings } = simulation;
   readings.temperature = Math.max(0, Math.min(100, readings.temperature + 1));
-  simulation.criticalExposureTicks = readings.temperature >= 80
+  simulation.criticalExposureTicks = readings.temperature >= CRITICAL_TEMPERATURE
     ? simulation.criticalExposureTicks + 1
     : 0;
 }
@@ -48,6 +49,15 @@ export function advanceReactorHeat(simulation: ReturnType<typeof initializeReact
 export function consumeReactorEnergy(simulation: ReturnType<typeof initializeReactorSimulation>) {
   const { readings } = simulation;
   readings.energy = Math.max(0, Math.min(100, readings.energy - 1));
+}
+
+/** Apply post-drift stress and report whether integrity is depleted. */
+export function applyReactorDamage(simulation: ReturnType<typeof initializeReactorSimulation>) {
+  const { readings } = simulation;
+  const heatDamage = readings.temperature >= CRITICAL_TEMPERATURE ? 2 : 0;
+  const energyDamage = readings.energy === 0 ? 1 : 0;
+  readings.integrity = Math.max(0, Math.min(100, readings.integrity - heatDamage - energyDamage));
+  return readings.integrity === 0;
 }
 
 /** Call after other action checks pass, before applying the accepted effects. */

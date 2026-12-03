@@ -165,6 +165,63 @@ it('synchronizes power routing and cooling with independent cooldowns and idempo
   }
 });
 
+it('synchronizes repairs with cooling and power routing and rejects spoofed or duplicate effects', async () => {
+  const harness = await startMultiplayerHarness({});
+  try {
+    const host = await harness.createRoom<SynchronizedRoomState>(REACTOR_RESCUE_ROOM);
+    const guest = await harness.joinRoom<SynchronizedRoomState>(host.roomId);
+    const { room, scheduled } = controlRoomClock(host);
+    await ready(host, 'engineer');
+    await ready(guest, 'technician');
+    await sendActions(host, launch);
+    const { roundId } = room.state;
+    if (!roundId) throw new Error('Expected an active round');
+    const repair = { scope: 'round', roundId, requestId: 'repair', intent: { kind: 'repair' } } as const;
+    const acceptedRepair = { scope: 'round', roundId, requestId: 'repair', result: 'accepted' };
+    const timer = scheduled.mock.results[0]?.value;
+    if (!timer) throw new Error('Expected the round timer');
+
+    async function expectReadings(temperature: number, energy: number, integrity: number) {
+      await Promise.all([host, guest].map((client) => waitForRoomState(client, (state) =>
+        state.temperature === temperature && state.energy === energy && state.integrity === integrity)));
+      expect(room.state).toMatchObject({ temperature, energy, integrity });
+    }
+
+    for (let tick = 0; tick < 48; tick++) timer.tick(1_000);
+    await expectReadings(88, 22, 72);
+    const before = room.state.toJSON();
+    const spoofedRepair = { ...repair, intent: { kind: 'repair', role: 'technician' } };
+    expect(await sendActions(host, spoofedRepair))
+      .toEqual([expect.objectContaining({ result: 'rejected', code: 'identity-claim-not-allowed' })]);
+    expect(room.state.toJSON()).toEqual(before);
+
+    expect(await sendActions(guest, repair, repair)).toEqual([acceptedRepair, acceptedRepair]);
+    await expectReadings(88, 14, 86);
+    expect(await sendActions(host, repair)).toEqual([acceptedRepair]);
+    await expectReadings(88, 6, 96);
+    expect(await sendActions(host, { ...repair, requestId: 'early' }))
+      .toEqual([expect.objectContaining({ result: 'rejected', code: 'on-cooldown' })]);
+    expect(await sendActions(host,
+      { ...repair, requestId: 'route', intent: { kind: 'route-power' } },
+      { ...repair, requestId: 'cool', intent: { kind: 'cool' } },
+    )).toEqual([expect.objectContaining({ result: 'accepted' }), expect.objectContaining({ result: 'accepted' })]);
+    await expectReadings(77, 18, 96);
+
+    for (let tick = 0; tick < 5; tick++) timer.tick(1_000);
+    expect(await sendActions(guest, repair)).toEqual([acceptedRepair]);
+    await expectReadings(82, 13, 90);
+    expect(await sendActions(guest, { ...repair, requestId: 'fresh' }))
+      .toEqual([expect.objectContaining({ result: 'accepted' })]);
+    await expectReadings(82, 5, 100);
+    const lowEnergy = room.state.toJSON();
+    expect(await sendActions(host, { ...repair, requestId: 'unfunded' }))
+      .toEqual([expect.objectContaining({ result: 'rejected', code: 'insufficient-energy' })]);
+    expect(room.state.toJSON()).toEqual(lowEnergy);
+  } finally {
+    await harness.close();
+  }
+});
+
 async function ready(client: ClientRoom, role: string) {
   const replies = await sendActions(client,
     { requestId: 'role', intent: { kind: 'select-role', role } },

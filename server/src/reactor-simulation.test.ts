@@ -1,8 +1,45 @@
 import { expect, it } from 'vitest';
 import {
   advanceReactorHeat, applyReactorDamage, consumeReactorEnergy, coolReactor, initializeReactorSimulation,
-  routeReactorPower, trySpendReactorEnergy,
+  repairReactor, routeReactorPower, trySpendReactorEnergy,
 } from './reactor-simulation.ts';
+
+it.each([
+  ['engineer', 40, 50],
+  ['operator', 40, 50],
+  ['commander', 40, 50],
+  ['technician', 40, 54],
+  ['technician', 95, 100],
+  ['engineer', 100, 100],
+] as const)('repairs as %s from %i integrity using the last eight energy', (role, integrity, nextIntegrity) => {
+  const simulation = initializeReactorSimulation();
+  Object.assign(simulation.readings, { energy: 8, integrity });
+  expect(repairReactor(simulation, 'seat', role)).toBeUndefined();
+  expect(simulation.readings).toMatchObject({ integrity: nextIntegrity, energy: 0, temperature: 40 });
+  expect(simulation.cooldownsBySeat.get('seat')?.get('repair')).toBe(5);
+});
+
+it('preserves the simulation when the reserve cannot fund a repair', () => {
+  const simulation = initializeReactorSimulation();
+  simulation.readings.energy = 7;
+  const before = structuredClone(simulation);
+  expect(repairReactor(simulation, 'seat', 'technician')).toBe('insufficient-energy');
+  expect(simulation).toEqual(before);
+});
+
+it('preserves the simulation during repair cooldown and accepts again exactly five ticks later', () => {
+  const simulation = initializeReactorSimulation();
+  Object.assign(simulation.readings, { integrity: 40, elapsedTicks: 10 });
+  expect(repairReactor(simulation, 'seat', 'engineer')).toBeUndefined();
+  simulation.readings.elapsedTicks = 14;
+  const before = structuredClone(simulation);
+  expect(repairReactor(simulation, 'seat', 'engineer')).toBe('on-cooldown');
+  expect(simulation).toEqual(before);
+  simulation.readings.elapsedTicks = 15;
+  expect(repairReactor(simulation, 'seat', 'engineer')).toBeUndefined();
+  expect(simulation.readings).toMatchObject({ integrity: 60, energy: 54 });
+  expect(simulation.cooldownsBySeat.get('seat')?.get('repair')).toBe(20);
+});
 
 it.each([
   ['technician', 0, 0, 18, 1],

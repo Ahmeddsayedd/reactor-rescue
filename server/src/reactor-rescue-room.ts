@@ -9,7 +9,8 @@ import {
 import { hasIdentityClaim, isActionId, isPlayerRole, isRecord } from './action-validation.ts';
 import { validateDisplayName } from './display-name.ts';
 import {
-  advanceReactorHeat, applyReactorDamage, consumeReactorEnergy, coolReactor, initializeReactorSimulation, routeReactorPower,
+  advanceReactorHeat, applyReactorDamage, consumeReactorEnergy, coolReactor, initializeReactorSimulation,
+  repairReactor, routeReactorPower,
 } from './reactor-simulation.ts';
 import type { RoomCodes } from './room-codes.ts';
 import { CrewSeatState, SynchronizedRoomState } from './room-state.ts';
@@ -146,10 +147,12 @@ export class ReactorRescueRoom extends Room<{ state: SynchronizedRoomState }> {
     const rejection = dispatchRoundAction(this.state, source, payload, simulation?.acknowledgementsBySeat, simulation && {
       cool: ({ seatId, role }) => coolReactor(simulation, seatId, role),
       'route-power': ({ seatId, role }) => routeReactorPower(simulation, seatId, role),
+      repair: ({ seatId, role }) => repairReactor(simulation, seatId, role),
     });
     if (!rejection && simulation) {
       this.state.temperature = simulation.readings.temperature;
       this.state.energy = simulation.readings.energy;
+      this.state.integrity = simulation.readings.integrity;
     }
     return rejection;
   }

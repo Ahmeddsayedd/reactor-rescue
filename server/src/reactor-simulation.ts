@@ -11,6 +11,10 @@ const ROUTING_RECOVERY = 18;
 const OPERATOR_ROUTING_RECOVERY = 20;
 const ROUTING_HEAT = 1;
 const ROUTING_COOLDOWN_TICKS = 6;
+const REPAIR_COST = 8;
+const REPAIR_RECOVERY = 10;
+const TECHNICIAN_REPAIR_RECOVERY = 14;
+const REPAIR_COOLDOWN_TICKS = 5;
 
 type ReactorReadings = {
   temperature: number;
@@ -107,5 +111,22 @@ export function routeReactorPower(
   readings.temperature = Math.min(100, readings.temperature + ROUTING_HEAT);
   const seatCooldowns = cooldowns ?? new Map<RoundAction['intent']['kind'], number>();
   seatCooldowns.set('route-power', readings.elapsedTicks + ROUTING_COOLDOWN_TICKS);
+  cooldownsBySeat.set(seatId, seatCooldowns);
+}
+
+export function repairReactor(
+  simulation: ReturnType<typeof initializeReactorSimulation>,
+  seatId: string,
+  role: PlayerRole,
+) {
+  const { readings, cooldownsBySeat } = simulation;
+  const cooldowns = cooldownsBySeat.get(seatId);
+  if (readings.elapsedTicks < (cooldowns?.get('repair') ?? 0)) return 'on-cooldown';
+  if (!trySpendReactorEnergy(simulation, REPAIR_COST)) return 'insufficient-energy';
+
+  const recovery = role === 'technician' ? TECHNICIAN_REPAIR_RECOVERY : REPAIR_RECOVERY;
+  readings.integrity = Math.min(100, readings.integrity + recovery);
+  const seatCooldowns = cooldowns ?? new Map<RoundAction['intent']['kind'], number>();
+  seatCooldowns.set('repair', readings.elapsedTicks + REPAIR_COOLDOWN_TICKS);
   cooldownsBySeat.set(seatId, seatCooldowns);
 }

@@ -4,7 +4,7 @@ import { WebSocketClient } from '@colyseus/ws-transport';
 import { expect, it, vi } from 'vitest';
 import {
   ACTION_ACKNOWLEDGEMENT_MESSAGE, ACTION_MESSAGE, IDENTITY_CLAIM_MATCHMAKE_CODE,
-  MULTIPLAYER_PROTOCOL_VERSION, REACTOR_RESCUE_ROOM, type ActionAcknowledgement,
+  MULTIPLAYER_PROTOCOL_VERSION, REACTOR_RESCUE_ROOM, type ActionAcknowledgement, type LobbyIntent,
 } from '../../shared/src/multiplayer.ts';
 import { startMultiplayerHarness, waitForRoomState } from '../test/multiplayer-harness.ts';
 import { ReactorRescueRoom } from './reactor-rescue-room.ts';
@@ -18,16 +18,20 @@ function productionRoom(roomId: string) {
   return room;
 }
 
-async function setCapacity(client: ClientRoom, crewSize: number, extra: Record<string, unknown> = {}) {
+async function sendLobbyIntent(client: ClientRoom, intent: LobbyIntent, extra: Record<string, unknown> = {}) {
   let result: ActionAcknowledgement | undefined;
   const unsubscribe = client.onMessage<ActionAcknowledgement>(ACTION_ACKNOWLEDGEMENT_MESSAGE, (ack) => { result = ack; });
   try {
-    client.send(ACTION_MESSAGE, { scope: 'lobby', requestId: 'host-check', intent: { kind: 'set-crew-size', crewSize }, ...extra });
+    client.send(ACTION_MESSAGE, { scope: 'lobby', requestId: 'host-check', intent, ...extra });
     await vi.waitFor(() => expect(result).toBeDefined());
     return result!;
   } finally {
     unsubscribe();
   }
+}
+
+function setCapacity(client: ClientRoom, crewSize: 2 | 3 | 4, extra?: Record<string, unknown>) {
+  return sendLobbyIntent(client, { kind: 'set-crew-size', crewSize }, extra);
 }
 
 it('syncs the initial host and successor and rejects the returning previous host', async () => {
@@ -72,25 +76,24 @@ it('skips disconnected and bot seats, clears a vacant host seat, and fills the v
   try {
     const host = await harness.createRoom<SynchronizedRoomState>(REACTOR_RESCUE_ROOM);
     const unavailable = await harness.joinRoom<SynchronizedRoomState>(host.roomId);
-    const botFixture = await harness.joinRoom<SynchronizedRoomState>(host.roomId);
+    expect(await sendLobbyIntent(host, { kind: 'add-bot' })).toMatchObject({ result: 'accepted' });
     const eligible = await harness.joinRoom<SynchronizedRoomState>(host.roomId);
     host.reconnection.enabled = false;
     const room = productionRoom(host.roomId);
     const [oldHost, unavailableSeat, botSeat, eligibleSeat] = [...room.state.crew.keys()];
     room.state.crew.get(unavailableSeat!)!.connected = false;
-    room.state.crew.get(botSeat!)!.isBot = true;
+    expect(room.state.crew.get(botSeat!)?.isBot).toBe(true);
     expect(room.state.hostSeatId).toBe(oldHost);
     const socket = room.clients.find((client) => client.sessionId === host.sessionId);
     if (!(socket instanceof WebSocketClient)) throw new Error('Expected the host WebSocket');
     socket.ref.terminate();
-    await Promise.all([unavailable, botFixture, eligible].map((client) => waitForRoomState(client, (state) =>
+    await Promise.all([unavailable, eligible].map((client) => waitForRoomState(client, (state) =>
       state.crew?.size === 3 && state.hostSeatId === eligibleSeat)));
     expect(await setCapacity(eligible, 3)).toMatchObject({ result: 'accepted' });
 
     await eligible.leave();
-    await Promise.all([unavailable, botFixture].map((client) => waitForRoomState(client, (state) =>
-      state.crew?.size === 2 && state.hostSeatId === undefined)));
-    expect(await setCapacity(botFixture, 2)).toMatchObject({ result: 'rejected', code: 'host-required' });
+    await waitForRoomState(unavailable, (state) => state.crew?.size === 2 && state.hostSeatId === undefined);
+    expect(await setCapacity(unavailable, 2)).toMatchObject({ result: 'rejected', code: 'host-required' });
     const newcomer = await harness.joinRoom<SynchronizedRoomState>(host.roomId);
     const newState = await waitForRoomState(newcomer, (state) => state.crew?.size === 3 && state.hostSeatId !== undefined);
     expect(newState.crew.get(newState.hostSeatId!)?.joinOrder).toBe(5);

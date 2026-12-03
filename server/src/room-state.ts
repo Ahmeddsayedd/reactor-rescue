@@ -1,6 +1,6 @@
 import { schema, t, type SchemaType } from '@colyseus/schema';
 import {
-  DEFAULT_CREW_SIZE, type CooperationRequestId, type CrewSize, type PlayerRole, type RoundId, type RoundPhase,
+  DEFAULT_CREW_SIZE, type BotSeatOrigin, type CooperationRequestId, type CrewSize, type PlayerRole, type RoundId, type RoundPhase,
   type ReactorEvent, type RoundOutcome, type StationIncidentKind,
 } from '../../shared/src/multiplayer.ts';
 import { initialReactorReadings } from './reactor-simulation.ts';
@@ -13,6 +13,7 @@ export const CrewSeatState = schema({
   isBot: t.boolean().default(false),
   playerId: t.string().optional(),
   joinOrder: t.uint32().optional(),
+  botOrigin: t.string<BotSeatOrigin>().optional(),
 }, 'CrewSeatState');
 
 export const CooperationRequestState = schema({

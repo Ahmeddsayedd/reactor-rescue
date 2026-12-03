@@ -5,7 +5,7 @@ export function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 export function hasIdentityClaim(value: Record<string, unknown>) {
-  return ['playerId', 'seatId', 'hostSeatId', 'sessionId', 'reconnectionToken', 'actorId']
+  return ['playerId', 'seatId', 'hostSeatId', 'sessionId', 'reconnectionToken', 'actorId', 'isBot', 'botOrigin']
     .some((key) => Object.hasOwn(value, key));
 }
 

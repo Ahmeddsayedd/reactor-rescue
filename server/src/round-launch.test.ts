@@ -4,7 +4,8 @@ import { expect, it, vi } from 'vitest';
 import { createRoomConnection } from '../../client/src/room-connection.ts';
 import {
   ACTION_ACKNOWLEDGEMENT_MESSAGE, ACTION_MESSAGE, ADMISSION_UNAVAILABLE_MATCHMAKE_CODE,
-  MULTIPLAYER_PROTOCOL_VERSION, REACTOR_RESCUE_ROOM, type ActionAcknowledgement, type RoundIntent,
+  IDENTITY_CLAIM_MATCHMAKE_CODE, MULTIPLAYER_PROTOCOL_VERSION, REACTOR_RESCUE_ROOM, ROOM_FULL_MATCHMAKE_CODE,
+  type ActionAcknowledgement, type RoundIntent,
 } from '../../shared/src/multiplayer.ts';
 import { startMultiplayerHarness, waitForRoomState } from '../test/multiplayer-harness.ts';
 import { reactorScenario, type ReactorScenarioOptions, type ReactorScenarioStep } from '../test/reactor-scenario.ts';
@@ -409,11 +410,15 @@ it('launches one round across two clients despite duplicate and back-to-back req
       { scope: 'lobby', requestId: 'launch', result: 'rejected', code: 'wrong-phase' },
       { scope: 'lobby', requestId: 'parallel', result: 'rejected', code: 'wrong-phase' },
     ]);
-    const [hostState, guestState] = await Promise.all([host, guest].map((client) => waitForRoomState(client, (state) =>
-      state.phase === 'active' && !!state.roundId)));
+    const activeRound = (state: SynchronizedRoomState) => state.phase === 'active' && !!state.roundId;
+    const [hostState, guestState] = await Promise.all([
+      waitForRoomState(host, activeRound), waitForRoomState(guest, activeRound),
+    ]);
     expect(hostState?.roundId).toMatch(/^[\da-f-]{36}$/);
     expect(guestState?.toJSON()).toEqual(hostState?.toJSON());
-    expect(hostState?.crew.size).toBe(2);
+    expect(hostState?.crew.size).toBe(4);
+    expect([...hostState.crew.values()].filter((seat) => seat.isBot).map(({ role, botOrigin }) => [role, botOrigin]))
+      .toEqual([['engineer', 'launch-fill'], ['operator', 'launch-fill']]);
     expect(hostState?.lobbyReady).toBe(false);
     expect(hostState?.elapsedTicks).toBe(0);
     expect(hostState?.durationTicks).toBe(180);
@@ -435,7 +440,9 @@ it('launches one round across two clients despite duplicate and back-to-back req
     expect(await sendActions(solo, launch)).toEqual([expect.objectContaining({ result: 'accepted' })]);
     const soloState = await waitForRoomState(solo, (state) => state.phase === 'active' && !!state.roundId);
     expect(soloState.roundId).not.toBe(hostState?.roundId);
-    expect(soloState.crew.size).toBe(1);
+    expect(soloState.crew.size).toBe(4);
+    expect([...soloState.crew.values()].filter((seat) => seat.isBot).map((seat) => seat.role))
+      .toEqual(['engineer', 'operator', 'commander']);
     expect(soloState).toMatchObject({ temperature: 40, energy: 70, integrity: 90, elapsedTicks: 0 });
     expect(soloState.activeIncident).toBeUndefined();
     expect(soloState.incidentExpirationTick).toBeUndefined();
@@ -786,6 +793,100 @@ it('rejects unauthorized, malformed, unready, and invalid-crew launches without 
     expect(room.state.phase).toBe('lobby');
     expect(room.state.roundId).toBeUndefined();
     expect(scheduled).not.toHaveBeenCalled();
+  } finally {
+    await harness.close();
+  }
+});
+
+it('manages lobby bots with host authority, reserved capacity, exclusive roles and synchronized identities', async () => {
+  const harness = await startMultiplayerHarness({});
+  const compatible = { protocolVersion: MULTIPLAYER_PROTOCOL_VERSION };
+  try {
+    const host = await harness.createRoom<SynchronizedRoomState>(REACTOR_RESCUE_ROOM, { ...compatible, crewSize: 3 });
+    const guest = await harness.joinRoom<SynchronizedRoomState>(host.roomId);
+    const { room } = controlRoomClock(host);
+    const add = { requestId: 'add', intent: { kind: 'add-bot' } };
+    const remove = (botSeatId: string) => ({ requestId: 'remove', intent: { kind: 'remove-bot', botSeatId } });
+    const accepted = expect.objectContaining({ result: 'accepted' });
+    function rejected(code: string) {
+      return expect.objectContaining({ result: 'rejected', code });
+    }
+
+    await ready(host, 'engineer');
+    expect(await sendActions(guest, add)).toEqual([rejected('host-required')]);
+    const reservationResponse = await fetch(`${harness.origin}/matchmake/joinById/${host.roomId}`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(compatible),
+    });
+    expect(reservationResponse.ok).toBe(true);
+    const reservation: SeatReservation = await reservationResponse.json();
+    expect(await sendActions(host, add)).toEqual([rejected('room-full')]);
+    const reservedHuman = await new Client(harness.origin).consumeSeatReservation(reservation);
+    await reservedHuman.leave();
+    await waitForRoomState(host, (state) => state.crew.size === 2);
+
+    const simultaneous = await sendActions(host, add, { ...add, requestId: 'add-again' });
+    expect(simultaneous).toEqual(expect.arrayContaining([
+      expect.objectContaining({ requestId: 'add', result: 'accepted' }),
+      expect.objectContaining({ requestId: 'add-again', result: 'rejected', code: 'room-full' }),
+    ]));
+    const bot = [...room.state.crew.entries()].find(([, seat]) => seat.isBot);
+    if (!bot) throw new Error('Expected a lobby bot');
+    const [botId, botSeat] = bot;
+    expect(botSeat).toMatchObject({ role: 'operator', isBot: true, ready: true, botOrigin: 'lobby' });
+    expect(new Set([...room.state.crew.values()].map((seat) => seat.playerId)).size).toBe(3);
+    await Promise.all([host, guest].map(async (client) => {
+      const state = await waitForRoomState(client, (snapshot) => snapshot.crew.get(botId)?.isBot === true);
+      expect(state.crew.get(botId)?.toJSON()).toEqual(botSeat.toJSON());
+    }));
+    expect(await sendActions(host, launch)).toEqual([rejected('lobby-not-ready')]);
+    expect(await sendActions(guest, { requestId: 'taken', intent: { kind: 'select-role', role: 'operator' } }))
+      .toEqual([rejected('role-unavailable')]);
+    expect(await sendActions(guest, remove(botId))).toEqual([rejected('host-required')]);
+    if (!room.state.hostSeatId) throw new Error('Expected a host seat');
+    expect(await sendActions(host, remove(room.state.hostSeatId))).toEqual([rejected('bot-not-found')]);
+    expect(await sendActions(host, { requestId: 'shrink', intent: { kind: 'set-crew-size', crewSize: 2 } }))
+      .toEqual([rejected('capacity-below-occupancy')]);
+    await expect(harness.joinRoom(host.roomId)).rejects.toMatchObject({ code: ROOM_FULL_MATCHMAKE_CODE });
+
+    expect(await sendActions(host, remove(botId))).toEqual([accepted]);
+    await expect(harness.joinRoom(host.roomId, { ...compatible, isBot: true, botSeatId: botId }))
+      .rejects.toMatchObject({ code: IDENTITY_CLAIM_MATCHMAKE_CODE });
+    const newcomer = await harness.joinRoom<SynchronizedRoomState>(host.roomId);
+    await ready(newcomer, 'operator');
+    await ready(guest, 'technician');
+    expect(await sendActions(host, launch)).toEqual([accepted]);
+    const state = await waitForRoomState(guest, (snapshot) => snapshot.phase === 'active');
+    expect(state.crew.size).toBe(3);
+    expect([...state.crew.values()].every((seat) => !seat.isBot)).toBe(true);
+    expect(await sendActions(host, add, remove(botId))).toEqual([rejected('wrong-phase'), rejected('wrong-phase')]);
+  } finally {
+    await harness.close();
+  }
+});
+
+it('keeps configured bot identities at launch and disposes bot-filled rooms after the last human leaves', async () => {
+  const harness = await startMultiplayerHarness({});
+  try {
+    const host = await harness.createRoom<SynchronizedRoomState>(REACTOR_RESCUE_ROOM);
+    const other = await harness.createRoom<SynchronizedRoomState>(REACTOR_RESCUE_ROOM);
+    const { room } = controlRoomClock(host);
+    await ready(host, 'commander');
+    await sendActions(host, { requestId: 'add', intent: { kind: 'add-bot' } });
+    const configured = [...room.state.crew.entries()].find(([, seat]) => seat.botOrigin === 'lobby');
+    if (!configured) throw new Error('Expected a configured bot');
+    expect(await sendActions(host, launch)).toEqual([expect.objectContaining({ result: 'accepted' })]);
+    const state = await waitForRoomState(host, (snapshot) => snapshot.phase === 'active');
+    expect(state.crew.get(configured[0])?.toJSON()).toEqual(configured[1].toJSON());
+    expect([...state.crew.values()].filter((seat) => seat.botOrigin === 'launch-fill').map((seat) => seat.role))
+      .toEqual(['operator', 'technician']);
+    if (!state.roundId) throw new Error('Expected a round ID');
+    expect(await sendActions(host, {
+      scope: 'round', roundId: state.roundId, requestId: 'spoof', intent: { kind: 'cool', seatId: configured[0] },
+    })).toEqual([expect.objectContaining({ code: 'identity-claim-not-allowed' })]);
+    const isolated = await waitForRoomState(other, (snapshot) => snapshot.crew.size === 1);
+    expect([...isolated.crew.values()].some((seat) => seat.isBot)).toBe(false);
+    await host.leave();
+    await vi.waitFor(() => expect(matchMaker.getLocalRoomById(host.roomId)).toBeUndefined());
   } finally {
     await harness.close();
   }

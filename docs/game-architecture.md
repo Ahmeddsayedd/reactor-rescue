@@ -56,6 +56,8 @@ These integer values are initial defaults for playtesting.
 
 The current heat step adds 1 per active tick and clamps the result to 0–100. The server counts consecutive ticks whose resulting temperature is 80 or higher. A resulting temperature below 80 resets the exposure count, so recovery is evaluated after drift. Temperature is synchronized to clients. Damage and outcome evaluation remain future increments.
 
+The active tick also consumes 1 energy from the shared reserve, starting at 70 and clamping to 0–100. Clients receive the resulting reserve in the room snapshot. The server's expenditure helper accepts whole, nonnegative costs only when the reserve covers the full cost. Rejected expenditures leave the simulation intact. Gameplay action handlers can use the helper after validating other preconditions.
+
 | Resource | Initial | Range | End-of-step behavior |
 | --- | ---: | --- | --- |
 | Temperature | 40 | 0–100 | Rises by 1 each tick. A resulting temperature of 80 or more deals 2 integrity damage. |

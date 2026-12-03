@@ -44,3 +44,16 @@ export function advanceReactorHeat(simulation: ReturnType<typeof initializeReact
     ? simulation.criticalExposureTicks + 1
     : 0;
 }
+
+export function consumeReactorEnergy(simulation: ReturnType<typeof initializeReactorSimulation>) {
+  const { readings } = simulation;
+  readings.energy = Math.max(0, Math.min(100, readings.energy - 1));
+}
+
+/** Call after other action checks pass, before applying the accepted effects. */
+export function trySpendReactorEnergy(simulation: ReturnType<typeof initializeReactorSimulation>, cost: number) {
+  const { readings } = simulation;
+  if (!Number.isInteger(cost) || cost < 0 || cost > readings.energy) return false;
+  readings.energy -= cost;
+  return true;
+}

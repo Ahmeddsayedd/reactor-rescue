@@ -108,7 +108,7 @@ it('launches one round across two clients despite duplicate and back-to-back req
     expect(hostClock.room.state.elapsedTicks).toBe(0);
     timer.tick(1);
     await Promise.all([host, guest].map((client) => waitForRoomState(client, (state) =>
-      state.elapsedTicks === 1 && state.temperature === 41)));
+      state.elapsedTicks === 1 && state.temperature === 41 && state.energy === 69)));
     expect(soloClock.room.state.temperature).toBe(40);
     hostClock.room.state.energy = 55;
     expect(await sendActions(host, launch)).toEqual([expect.objectContaining({ result: 'rejected', code: 'wrong-phase' })]);
@@ -124,6 +124,7 @@ it('launches one round across two clients despite duplicate and back-to-back req
       const deadline = await waitForRoomState(client, (state) => state.phase === 'expired');
       expect(deadline.elapsedTicks).toBe(180);
       expect(deadline.temperature).toBe(100);
+      expect(deadline.energy).toBe(0);
     }));
     expect(timer.active).toBe(false);
     expect(clear).toHaveBeenCalledTimes(1);
@@ -131,6 +132,7 @@ it('launches one round across two clients despite duplicate and back-to-back req
     expect(hostClock.room.state.elapsedTicks).toBe(180);
     expect(hostClock.room.state.temperature).toBe(100);
     expect(soloClock.room.state.temperature).toBe(41);
+    expect(soloClock.room.state.energy).toBe(69);
     expect(await sendActions(host, launch)).toEqual([expect.objectContaining({ result: 'rejected', code: 'wrong-phase' })]);
     expect(hostClock.scheduled).toHaveBeenCalledTimes(1);
     expect(soloClock.room.state).toMatchObject({ elapsedTicks: 1, phase: 'active' });

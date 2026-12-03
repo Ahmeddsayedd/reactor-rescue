@@ -7,7 +7,7 @@ import {
   type ActionAcknowledgement, type ActionRejectionCode, type PlayerRole,
 } from '../../shared/src/multiplayer.ts';
 import { validateDisplayName } from './display-name.ts';
-import { advanceReactorHeat, initializeReactorSimulation } from './reactor-simulation.ts';
+import { advanceReactorHeat, consumeReactorEnergy, initializeReactorSimulation } from './reactor-simulation.ts';
 import type { RoomCodes } from './room-codes.ts';
 import { CrewSeatState, SynchronizedRoomState } from './room-state.ts';
 
@@ -221,7 +221,9 @@ export class ReactorRescueRoom extends Room<{ state: SynchronizedRoomState }> {
 
     this.state.elapsedTicks = ++simulation.readings.elapsedTicks;
     advanceReactorHeat(simulation);
+    consumeReactorEnergy(simulation);
     this.state.temperature = simulation.readings.temperature;
+    this.state.energy = simulation.readings.energy;
     if (simulation.readings.elapsedTicks === simulation.readings.durationTicks) {
       this.state.phase = 'expired';
       this.#stopRoundTimer();

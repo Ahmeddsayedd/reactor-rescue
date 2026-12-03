@@ -1,8 +1,12 @@
-import type { ActionRequest, CooperationRequestId } from '../../shared/src/multiplayer.ts';
+import type { ActionRequest, CooperationRequestId, PlayerRole } from '../../shared/src/multiplayer.ts';
 import type { RoundActionHistory } from './round-action-dispatcher.ts';
 
 type RoundAction = Extract<ActionRequest, { scope: 'round' }>;
 const CRITICAL_TEMPERATURE = 80;
+const COOLING_COST = 6;
+const COOLING_REDUCTION = 10;
+const ENGINEER_COOLING_REDUCTION = 12;
+const COOLING_COOLDOWN_TICKS = 4;
 
 type ReactorReadings = {
   temperature: number;
@@ -66,4 +70,21 @@ export function trySpendReactorEnergy(simulation: ReturnType<typeof initializeRe
   if (!Number.isInteger(cost) || cost < 0 || cost > readings.energy) return false;
   readings.energy -= cost;
   return true;
+}
+
+export function coolReactor(
+  simulation: ReturnType<typeof initializeReactorSimulation>,
+  seatId: string,
+  role: PlayerRole,
+) {
+  const { readings, cooldownsBySeat } = simulation;
+  const cooldowns = cooldownsBySeat.get(seatId);
+  if (readings.elapsedTicks < (cooldowns?.get('cool') ?? 0)) return 'on-cooldown';
+  if (!trySpendReactorEnergy(simulation, COOLING_COST)) return 'insufficient-energy';
+
+  const reduction = role === 'engineer' ? ENGINEER_COOLING_REDUCTION : COOLING_REDUCTION;
+  readings.temperature = Math.max(0, readings.temperature - reduction);
+  const seatCooldowns = cooldowns ?? new Map<RoundAction['intent']['kind'], number>();
+  seatCooldowns.set('cool', readings.elapsedTicks + COOLING_COOLDOWN_TICKS);
+  cooldownsBySeat.set(seatId, seatCooldowns);
 }

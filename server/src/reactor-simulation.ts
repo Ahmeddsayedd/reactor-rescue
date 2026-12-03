@@ -1,4 +1,6 @@
-import type { ActionRequest, CooperationRequestId, PlayerRole, StationIncidentKind } from '../../shared/src/multiplayer.ts';
+import type {
+  ActionRequest, CooperationRequestId, PlayerRole, RoundOutcome, StationIncidentKind,
+} from '../../shared/src/multiplayer.ts';
 import type { RoundActionHistory } from './round-action-dispatcher.ts';
 
 type RoundAction = Extract<ActionRequest, { scope: 'round' }>;
@@ -87,6 +89,19 @@ export function advanceReactorTick(simulation: ReturnType<typeof initializeReact
   advanceReactorHeat(simulation, incident?.heat);
   consumeReactorEnergy(simulation, incident?.energyCost);
   applyReactorDamage(simulation, incident?.damage);
+}
+
+export function evaluateRoundOutcome(
+  { readings, cooperation }: ReturnType<typeof initializeReactorSimulation>,
+): RoundOutcome | undefined {
+  if (readings.temperature === 100) return { result: 'defeat', reason: 'meltdown' };
+  if (readings.integrity === 0) return { result: 'defeat', reason: 'system-failure' };
+  if (readings.elapsedTicks !== readings.durationTicks) return;
+  if (readings.temperature > 65 || readings.energy < 20 || readings.integrity < 60) {
+    return { result: 'defeat', reason: 'unstable-reactor' };
+  }
+  if (!cooperation.complete) return { result: 'defeat', reason: 'cooperation-incomplete' };
+  return { result: 'victory', reason: 'stabilized' };
 }
 
 export function advanceReactorHeat(simulation: ReturnType<typeof initializeReactorSimulation>, extraHeat = 0) {

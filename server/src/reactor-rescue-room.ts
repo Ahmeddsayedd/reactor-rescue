@@ -10,7 +10,7 @@ import { hasIdentityClaim, isActionId, isPlayerRole, isRecord } from './action-v
 import { validateDisplayName } from './display-name.ts';
 import {
   advanceReactorTick, armEmergencyShutdown, confirmCoordinatedRepair, confirmEmergencyShutdown,
-  coolReactor, initializeReactorSimulation, repairReactor,
+  coolReactor, evaluateRoundOutcome, initializeReactorSimulation, repairReactor,
   requestCoordinatedRepair, routeReactorPower,
 } from './reactor-simulation.ts';
 import type { RoomCodes } from './room-codes.ts';
@@ -254,6 +254,8 @@ export class ReactorRescueRoom extends Room<{ state: SynchronizedRoomState }> {
     Object.assign(this.state, simulation.readings);
     this.state.activeIncident = undefined;
     this.state.incidentExpirationTick = undefined;
+    this.state.outcome = undefined;
+    this.state.outcomeReason = undefined;
     this.#publishCooperation(simulation);
     this.state.lobbyReady = false;
     this.state.phase = 'active';
@@ -268,12 +270,16 @@ export class ReactorRescueRoom extends Room<{ state: SynchronizedRoomState }> {
     }
 
     advanceReactorTick(simulation);
+    const outcome = evaluateRoundOutcome(simulation);
     Object.assign(this.state, simulation.readings);
-    if (simulation.readings.elapsedTicks === simulation.readings.durationTicks) {
-      this.state.phase = 'expired';
+    if (outcome) {
+      this.state.phase = 'ended';
+      this.state.outcome = outcome.result;
+      this.state.outcomeReason = outcome.reason;
       simulation.cooperation.request = null;
       simulation.shutdown.request = null;
       simulation.activeIncident = undefined;
+      simulation.queuedActions.length = 0;
       simulation.acknowledgementsBySeat.clear();
       this.#stopRoundTimer();
     }

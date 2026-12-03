@@ -50,7 +50,7 @@ it('rejects malformed, spoofed, stale, and ineligible requests before calling a 
   expect(history.size).toBe(0);
   expect(dispatchRoundAction(state, human, request, history)).toBe('invalid-payload');
   expect(state.toJSON()).toEqual(snapshot);
-  state.phase = 'expired';
+  state.phase = 'ended';
   expect(dispatchRoundAction(state, human, request, history, { cool })).toBe('wrong-phase');
   state.phase = 'active';
   const seat = state.crew.get(human.seatId);

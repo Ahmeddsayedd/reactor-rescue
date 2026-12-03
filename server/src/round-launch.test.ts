@@ -116,7 +116,16 @@ it('launches one round across two clients despite duplicate and back-to-back req
     expect(soloClock.room.state.energy).toBe(70);
     expect(soloClock.room.state.elapsedTicks).toBe(0);
     soloTimer.tick(1_000);
-    for (let second = 2; second <= 179; second++) timer.tick(1_000);
+    for (let second = 2; second <= 39; second++) timer.tick(1_000);
+    expect(hostClock.room.state).toMatchObject({ temperature: 79, integrity: 90 });
+    timer.tick(1_000);
+    await Promise.all([host, guest].map((client) => waitForRoomState(client, (state) =>
+      state.elapsedTicks === 40 && state.temperature === 80 && state.integrity === 88)));
+    for (let second = 41; second <= 69; second++) timer.tick(1_000);
+    expect(hostClock.room.state).toMatchObject({ energy: 1, integrity: 30 });
+    timer.tick(1_000);
+    expect(hostClock.room.state).toMatchObject({ energy: 0, integrity: 27 });
+    for (let second = 71; second <= 179; second++) timer.tick(1_000);
     expect(hostClock.room.state).toMatchObject({ elapsedTicks: 179, phase: 'active' });
     expect(timer.active).toBe(true);
     timer.tick(1_000);
@@ -125,6 +134,7 @@ it('launches one round across two clients despite duplicate and back-to-back req
       expect(deadline.elapsedTicks).toBe(180);
       expect(deadline.temperature).toBe(100);
       expect(deadline.energy).toBe(0);
+      expect(deadline.integrity).toBe(0);
     }));
     expect(timer.active).toBe(false);
     expect(clear).toHaveBeenCalledTimes(1);
@@ -133,6 +143,7 @@ it('launches one round across two clients despite duplicate and back-to-back req
     expect(hostClock.room.state.temperature).toBe(100);
     expect(soloClock.room.state.temperature).toBe(41);
     expect(soloClock.room.state.energy).toBe(69);
+    expect(soloClock.room.state.integrity).toBe(90);
     expect(await sendActions(host, launch)).toEqual([expect.objectContaining({ result: 'rejected', code: 'wrong-phase' })]);
     expect(hostClock.scheduled).toHaveBeenCalledTimes(1);
     expect(soloClock.room.state).toMatchObject({ elapsedTicks: 1, phase: 'active' });

@@ -9,11 +9,11 @@ import {
 import { hasIdentityClaim, isActionId, isPlayerRole, isRecord } from './action-validation.ts';
 import { validateDisplayName } from './display-name.ts';
 import {
-  advanceReactorHeat, applyReactorDamage, consumeReactorEnergy, coolReactor, initializeReactorSimulation,
-  repairReactor, routeReactorPower,
+  advanceReactorHeat, applyReactorDamage, confirmCoordinatedRepair, consumeReactorEnergy, coolReactor,
+  expireCoordinatedRepair, initializeReactorSimulation, repairReactor, requestCoordinatedRepair, routeReactorPower,
 } from './reactor-simulation.ts';
 import type { RoomCodes } from './room-codes.ts';
-import { CrewSeatState, SynchronizedRoomState } from './room-state.ts';
+import { CoordinatedRepairRequestState, CrewSeatState, SynchronizedRoomState } from './room-state.ts';
 import { dispatchRoundAction, type RoundActionSource } from './round-action-dispatcher.ts';
 
 function isCrewSize(value: unknown) {
@@ -148,13 +148,28 @@ export class ReactorRescueRoom extends Room<{ state: SynchronizedRoomState }> {
       cool: ({ seatId, role }) => coolReactor(simulation, seatId, role),
       'route-power': ({ seatId, role }) => routeReactorPower(simulation, seatId, role),
       repair: ({ seatId, role }) => repairReactor(simulation, seatId, role),
+      // Only one request can open per round tick, so the round ID and tick uniquely identify it.
+      'request-coordinated-repair': ({ seatId, role, action }) =>
+        requestCoordinatedRepair(simulation, seatId, role, `${action.roundId}:${simulation.readings.elapsedTicks}`),
+      'confirm-coordinated-repair': ({ seatId, action: { intent } }) =>
+        intent.kind === 'confirm-coordinated-repair'
+          ? confirmCoordinatedRepair(simulation, seatId, intent.cooperationRequestId)
+          : 'invalid-payload',
     });
     if (!rejection && simulation) {
       this.state.temperature = simulation.readings.temperature;
       this.state.energy = simulation.readings.energy;
       this.state.integrity = simulation.readings.integrity;
+      this.#publishCooperation(simulation.cooperation);
     }
     return rejection;
+  }
+
+  #publishCooperation({ complete, request }: ReturnType<typeof initializeReactorSimulation>['cooperation']) {
+    this.state.cooperationComplete = complete;
+    if (this.state.coordinatedRepairRequest?.id !== request?.id) {
+      this.state.coordinatedRepairRequest = request ? new CoordinatedRepairRequestState(request) : undefined;
+    }
   }
 
   async #applyLobbyAction(client: Client, message: Record<string, unknown>): Promise<ActionRejectionCode | undefined> {
@@ -226,6 +241,7 @@ export class ReactorRescueRoom extends Room<{ state: SynchronizedRoomState }> {
     this.#simulation = simulation;
     this.state.roundId = randomUUID();
     Object.assign(this.state, simulation.readings);
+    this.#publishCooperation(simulation.cooperation);
     this.state.lobbyReady = false;
     this.state.phase = 'active';
     this.#roundTimer = this.clock.setInterval(() => this.#advanceRound(), 1_000);
@@ -239,6 +255,7 @@ export class ReactorRescueRoom extends Room<{ state: SynchronizedRoomState }> {
     }
 
     this.state.elapsedTicks = ++simulation.readings.elapsedTicks;
+    expireCoordinatedRepair(simulation);
     advanceReactorHeat(simulation);
     consumeReactorEnergy(simulation);
     applyReactorDamage(simulation);
@@ -247,9 +264,11 @@ export class ReactorRescueRoom extends Room<{ state: SynchronizedRoomState }> {
     this.state.integrity = simulation.readings.integrity;
     if (simulation.readings.elapsedTicks === simulation.readings.durationTicks) {
       this.state.phase = 'expired';
+      simulation.cooperation.request = null;
       simulation.acknowledgementsBySeat.clear();
       this.#stopRoundTimer();
     }
+    this.#publishCooperation(simulation.cooperation);
   }
 
   #stopRoundTimer() {

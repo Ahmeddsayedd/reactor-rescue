@@ -15,6 +15,11 @@ const REPAIR_COST = 8;
 const REPAIR_RECOVERY = 10;
 const TECHNICIAN_REPAIR_RECOVERY = 14;
 const REPAIR_COOLDOWN_TICKS = 5;
+const COORDINATED_REPAIR_WINDOW = 8;
+const COMMANDER_REPAIR_WINDOW = 10;
+const COORDINATED_REQUEST_COOLDOWN_TICKS = 6;
+const COORDINATED_REPAIR_COST = 8;
+const COORDINATED_REPAIR_RECOVERY = 16;
 
 type ReactorReadings = {
   temperature: number;
@@ -129,4 +134,49 @@ export function repairReactor(
   const seatCooldowns = cooldowns ?? new Map<RoundAction['intent']['kind'], number>();
   seatCooldowns.set('repair', readings.elapsedTicks + REPAIR_COOLDOWN_TICKS);
   cooldownsBySeat.set(seatId, seatCooldowns);
+}
+
+export function requestCoordinatedRepair(
+  simulation: ReturnType<typeof initializeReactorSimulation>,
+  seatId: string,
+  role: PlayerRole,
+  id: CooperationRequestId,
+) {
+  const { cooperation, cooldownsBySeat, readings: { elapsedTicks } } = simulation;
+  if (cooperation.complete) return 'cooperation-already-complete';
+  if (cooperation.request && elapsedTicks <= cooperation.request.lastEligibleTick) return 'repair-request-already-open';
+  const cooldowns = cooldownsBySeat.get(seatId);
+  if (elapsedTicks < (cooldowns?.get('request-coordinated-repair') ?? 0)) return 'on-cooldown';
+
+  const window = role === 'commander' ? COMMANDER_REPAIR_WINDOW : COORDINATED_REPAIR_WINDOW;
+  cooperation.request = { id, requestingSeatId: seatId, lastEligibleTick: elapsedTicks + window };
+  const seatCooldowns = cooldowns ?? new Map<RoundAction['intent']['kind'], number>();
+  seatCooldowns.set('request-coordinated-repair', elapsedTicks + COORDINATED_REQUEST_COOLDOWN_TICKS);
+  cooldownsBySeat.set(seatId, seatCooldowns);
+}
+
+export function confirmCoordinatedRepair(
+  simulation: ReturnType<typeof initializeReactorSimulation>,
+  seatId: string,
+  id: CooperationRequestId,
+) {
+  const { cooperation, readings } = simulation;
+  if (cooperation.complete) return 'cooperation-already-complete';
+  const { request } = cooperation;
+  if (!request || request.id !== id || readings.elapsedTicks > request.lastEligibleTick) {
+    return 'repair-request-not-active';
+  }
+  if (request.requestingSeatId === seatId) return 'same-seat';
+  if (!trySpendReactorEnergy(simulation, COORDINATED_REPAIR_COST)) return 'insufficient-energy';
+
+  readings.integrity = Math.min(100, readings.integrity + COORDINATED_REPAIR_RECOVERY);
+  cooperation.request = null;
+  cooperation.complete = true;
+}
+
+export function expireCoordinatedRepair(simulation: ReturnType<typeof initializeReactorSimulation>) {
+  const { cooperation, readings } = simulation;
+  if (cooperation.request && readings.elapsedTicks > cooperation.request.lastEligibleTick) {
+    cooperation.request = null;
+  }
 }

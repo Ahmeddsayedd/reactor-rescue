@@ -1,5 +1,35 @@
 import { expect, it } from 'vitest';
-import { advanceReactorHeat, initializeReactorSimulation } from './reactor-simulation.ts';
+import { advanceReactorHeat, consumeReactorEnergy, initializeReactorSimulation, trySpendReactorEnergy } from './reactor-simulation.ts';
+
+it('consumes one unit per tick deterministically and holds empty reserves at zero', () => {
+  const first = initializeReactorSimulation();
+  const second = initializeReactorSimulation();
+  for (let tick = 1; tick <= 71; tick++) {
+    consumeReactorEnergy(first);
+    consumeReactorEnergy(second);
+    expect(first.readings.energy).toBe(Math.max(0, 70 - tick));
+  }
+  expect(first).toEqual(second);
+  first.readings.energy = 102;
+  consumeReactorEnergy(first);
+  expect(first.readings.energy).toBe(100);
+  consumeReactorEnergy(first);
+  expect(first.readings).toMatchObject({ energy: 99, temperature: 40, integrity: 90 });
+});
+
+it('charges the full cost only when the reserve covers a valid expenditure', () => {
+  const simulation = initializeReactorSimulation();
+  for (const cost of [71, -1, 0.5, Infinity, NaN]) {
+    expect(trySpendReactorEnergy(simulation, cost)).toBe(false);
+    expect(simulation).toEqual(initializeReactorSimulation());
+  }
+  expect(trySpendReactorEnergy(simulation, 6)).toBe(true);
+  expect(simulation.readings.energy).toBe(64);
+  expect(trySpendReactorEnergy(simulation, 64)).toBe(true);
+  expect(trySpendReactorEnergy(simulation, 0)).toBe(true);
+  expect(trySpendReactorEnergy(simulation, 1)).toBe(false);
+  expect(simulation.readings.energy).toBe(0);
+});
 
 it('initializes documented readings and independent round data on every call', () => {
   const first = initializeReactorSimulation();

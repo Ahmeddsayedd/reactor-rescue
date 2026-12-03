@@ -9,7 +9,7 @@ import {
 import { hasIdentityClaim, isActionId, isPlayerRole, isRecord } from './action-validation.ts';
 import { validateDisplayName } from './display-name.ts';
 import {
-  advanceReactorHeat, applyReactorDamage, consumeReactorEnergy, coolReactor, initializeReactorSimulation,
+  advanceReactorHeat, applyReactorDamage, consumeReactorEnergy, coolReactor, initializeReactorSimulation, routeReactorPower,
 } from './reactor-simulation.ts';
 import type { RoomCodes } from './room-codes.ts';
 import { CrewSeatState, SynchronizedRoomState } from './room-state.ts';
@@ -143,14 +143,15 @@ export class ReactorRescueRoom extends Room<{ state: SynchronizedRoomState }> {
 
   #dispatchRoundAction(source: RoundActionSource | undefined, payload: unknown) {
     const simulation = this.#simulation;
-    return dispatchRoundAction(this.state, source, payload, simulation?.acknowledgementsBySeat, simulation && {
-      cool: ({ seatId, role }) => {
-        const rejection = coolReactor(simulation, seatId, role);
-        if (rejection) return rejection;
-        this.state.temperature = simulation.readings.temperature;
-        this.state.energy = simulation.readings.energy;
-      },
+    const rejection = dispatchRoundAction(this.state, source, payload, simulation?.acknowledgementsBySeat, simulation && {
+      cool: ({ seatId, role }) => coolReactor(simulation, seatId, role),
+      'route-power': ({ seatId, role }) => routeReactorPower(simulation, seatId, role),
     });
+    if (!rejection && simulation) {
+      this.state.temperature = simulation.readings.temperature;
+      this.state.energy = simulation.readings.energy;
+    }
+    return rejection;
   }
 
   async #applyLobbyAction(client: Client, message: Record<string, unknown>): Promise<ActionRejectionCode | undefined> {

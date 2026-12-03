@@ -1,7 +1,7 @@
 import { schema, t, type SchemaType } from '@colyseus/schema';
 import {
   DEFAULT_CREW_SIZE, type CooperationRequestId, type CrewSize, type PlayerRole, type RoundId, type RoundPhase,
-  type RoundOutcome, type StationIncidentKind,
+  type ReactorEvent, type RoundOutcome, type StationIncidentKind,
 } from '../../shared/src/multiplayer.ts';
 import { initialReactorReadings } from './reactor-simulation.ts';
 
@@ -20,6 +20,20 @@ export const CooperationRequestState = schema({
   requestingSeatId: t.string().default(''),
   lastEligibleTick: t.uint16().default(0),
 }, 'CooperationRequestState');
+
+export const ReactorEventState = schema({
+  sequence: t.uint16().default(0),
+  tick: t.uint16().default(0),
+  kind: t.string<ReactorEvent['kind']>().default('round-started'),
+  incident: t.string<StationIncidentKind>().optional(),
+  expirationTick: t.uint16().optional(),
+  requestType: t.string<Extract<ReactorEvent, { requestType: string }>['requestType']>().optional(),
+  cooperationRequestId: t.string<CooperationRequestId>().optional(),
+  requestingSeatId: t.string().optional(),
+  lastEligibleTick: t.uint16().optional(),
+  outcome: t.string<RoundOutcome['result']>().optional(),
+  outcomeReason: t.string<RoundOutcome['reason']>().optional(),
+}, 'ReactorEventState');
 
 /** Public state written by the server. Roster keys identify seats, not sessions. */
 export const SynchronizedRoomState = schema({
@@ -43,5 +57,7 @@ export const SynchronizedRoomState = schema({
   incidentExpirationTick: t.uint16().optional(),
   outcome: t.string<RoundOutcome['result']>().optional(),
   outcomeReason: t.string<RoundOutcome['reason']>().optional(),
+  criticalExposureTicks: t.uint16().default(0),
+  reactorEvents: t.array(ReactorEventState),
 }, 'SynchronizedRoomState');
 export type SynchronizedRoomState = SchemaType<typeof SynchronizedRoomState>;

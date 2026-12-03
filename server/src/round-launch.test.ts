@@ -270,6 +270,8 @@ it('synchronizes coordinated repair, isolates rooms, and rejects self-assists an
     await Promise.all([host, guest].map((client) => waitForRoomState(client, (state) =>
       state.cooperationComplete && !state.coordinatedRepairRequest && state.energy === 52 && state.integrity === 100)));
     const after = room.state.toJSON();
+    expect(after.reactorEvents.filter((event) => event.requestType === 'coordinated-repair').map((event) => event.kind))
+      .toEqual(['request-opened', 'request-completed']);
     expect(await sendActions(guest, { ...confirm, requestId: 'another-confirm' }, { ...open, requestId: 'another-open' }))
       .toEqual([
         expect.objectContaining({ code: 'cooperation-already-complete' }),
@@ -355,6 +357,9 @@ it('synchronizes emergency shutdown across clients and isolates requests by room
       && state.temperature === 69 && state.energy === 9 && state.integrity === integrity
       && !state.cooperationComplete && state.coordinatedRepairRequest?.id === repairId)));
     const after = room.state.toJSON();
+    expect(after.reactorEvents.filter((event) => event.requestType === 'emergency-shutdown').map((event) => event.kind))
+      .toEqual(['request-opened', 'request-completed']);
+    expect(after.criticalExposureTicks).toBe(10);
     expect(await sendActions(guest, { ...confirm, requestId: 'again' }))
       .toEqual([expect.objectContaining({ code: 'shutdown-already-used' })]);
     expect(room.state.toJSON()).toEqual(after);
@@ -479,6 +484,10 @@ it('launches one round across two clients despite duplicate and back-to-back req
       expect(ended.activeIncident).toBeUndefined();
       expect(ended.incidentExpirationTick).toBeUndefined();
       expect(ended.coordinatedRepairRequest).toBeUndefined();
+      expect(ended.criticalExposureTicks).toBe(11);
+      expect(ended.reactorEvents.filter((event) => event.kind === 'round-ended')).toEqual([
+        expect.objectContaining({ outcome: 'defeat', outcomeReason: 'meltdown', tick: 50 }),
+      ]);
     }));
     expect(timer.active).toBe(false);
     expect(clear).toHaveBeenCalledTimes(1);
@@ -559,6 +568,22 @@ it('wins with distinct-seat repair and ends a separate stable round without coop
     for (const state of victory) {
       expect(state).toMatchObject({ elapsedTicks: 180, temperature: 47, energy: 59, integrity: 85 });
     }
+    const [hostSnapshot, guestSnapshot] = victory;
+    expect(guestSnapshot?.toJSON()).toEqual(hostSnapshot?.toJSON());
+    const publicEvents = hostSnapshot?.toJSON().reactorEvents;
+    expect(publicEvents?.filter((event) => event.incident).map(({ kind, incident, tick }) => [kind, incident, tick]))
+      .toEqual([
+        ['incident-started', 'cooling-malfunction', 40], ['incident-ended', 'cooling-malfunction', 50],
+        ['incident-started', 'power-fluctuation', 90], ['incident-ended', 'power-fluctuation', 102],
+        ['incident-started', 'structural-instability', 140], ['incident-ended', 'structural-instability', 155],
+      ]);
+    expect(publicEvents?.filter((event) => event.requestType).map((event) => event.kind))
+      .toEqual(['request-opened', 'request-completed']);
+    expect(publicEvents?.at(-1)).toMatchObject({ kind: 'round-ended', tick: 180, outcome: 'victory' });
+    const serializedEvents = JSON.stringify(publicEvents);
+    expect(serializedEvents).not.toContain(host.sessionId);
+    expect(serializedEvents).not.toContain(guest.sessionId);
+    expect(serializedEvents).not.toContain('"requestId"');
     expect(independent.room.state.phase).toBe('active');
     soloTimer.tick(1_000);
     const defeat = await waitForRoomState(solo, (state) => state.phase === 'ended');
@@ -566,6 +591,8 @@ it('wins with distinct-seat repair and ends a separate stable round without coop
       elapsedTicks: 180, temperature: 47, energy: 67, integrity: 75,
       outcome: 'defeat', outcomeReason: 'cooperation-incomplete',
     });
+    expect(defeat.reactorEvents.some((event) => event.requestType === 'coordinated-repair')).toBe(false);
+    expect(defeat.reactorEvents.at(-1)).toMatchObject({ kind: 'round-ended', outcomeReason: 'cooperation-incomplete' });
   } finally {
     await harness.close();
   }

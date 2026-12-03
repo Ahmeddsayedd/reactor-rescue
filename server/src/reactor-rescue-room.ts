@@ -8,6 +8,7 @@ import {
 } from '../../shared/src/multiplayer.ts';
 import { hasIdentityClaim, isActionId, isPlayerRole, isRecord } from './action-validation.ts';
 import { validateDisplayName } from './display-name.ts';
+import { recordReactorEvent, recordReactorTransitions } from './reactor-events.ts';
 import {
   advanceReactorTick, armEmergencyShutdown, confirmCoordinatedRepair, confirmEmergencyShutdown,
   coolReactor, evaluateRoundOutcome, initializeReactorSimulation, repairReactor,
@@ -164,6 +165,7 @@ export class ReactorRescueRoom extends Room<{ state: SynchronizedRoomState }> {
           : 'invalid-payload',
     });
     if (!rejection && simulation) {
+      recordReactorTransitions(this.state, simulation);
       this.state.temperature = simulation.readings.temperature;
       this.state.energy = simulation.readings.energy;
       this.state.integrity = simulation.readings.integrity;
@@ -256,6 +258,9 @@ export class ReactorRescueRoom extends Room<{ state: SynchronizedRoomState }> {
     this.state.incidentExpirationTick = undefined;
     this.state.outcome = undefined;
     this.state.outcomeReason = undefined;
+    this.state.criticalExposureTicks = simulation.criticalExposureTicks;
+    this.state.reactorEvents.clear();
+    recordReactorEvent(this.state, simulation.readings.elapsedTicks, { kind: 'round-started' });
     this.#publishCooperation(simulation);
     this.state.lobbyReady = false;
     this.state.phase = 'active';
@@ -271,7 +276,9 @@ export class ReactorRescueRoom extends Room<{ state: SynchronizedRoomState }> {
 
     advanceReactorTick(simulation);
     const outcome = evaluateRoundOutcome(simulation);
+    recordReactorTransitions(this.state, simulation, outcome);
     Object.assign(this.state, simulation.readings);
+    this.state.criticalExposureTicks = simulation.criticalExposureTicks;
     if (outcome) {
       this.state.phase = 'ended';
       this.state.outcome = outcome.result;

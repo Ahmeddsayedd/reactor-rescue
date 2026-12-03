@@ -6,7 +6,7 @@ export const ACTION_MESSAGE = 'action';
 export const ACTION_ACKNOWLEDGEMENT_MESSAGE = 'action-acknowledgement';
 export const YOUR_SEAT_MESSAGE = 'your-seat';
 export const REACTOR_RESCUE_ROOM = 'reactor-rescue';
-export const MULTIPLAYER_PROTOCOL_VERSION = 7;
+export const MULTIPLAYER_PROTOCOL_VERSION = 8;
 
 export type StationIncidentKind = 'cooling-malfunction' | 'power-fluctuation' | 'structural-instability';
 
@@ -102,6 +102,18 @@ export type ActionAcknowledgement = (LobbyRequestIdentity | RoundRequestIdentity
 export type RoundOutcome =
   | { result: 'victory'; reason: 'stabilized' }
   | { result: 'defeat'; reason: 'meltdown' | 'system-failure' | 'unstable-reactor' | 'cooperation-incomplete' };
+
+export type ReactorEvent =
+  | { kind: 'round-started' | 'critical-exposure-started' | 'critical-exposure-cleared' }
+  | { kind: 'incident-started' | 'incident-ended'; incident: StationIncidentKind; expirationTick: number }
+  | {
+    kind: 'request-opened' | 'request-expired' | 'request-completed';
+    requestType: 'coordinated-repair' | 'emergency-shutdown';
+    cooperationRequestId: CooperationRequestId;
+    requestingSeatId: string;
+    lastEligibleTick: number;
+  }
+  | { kind: 'round-ended'; outcome: RoundOutcome['result']; outcomeReason: RoundOutcome['reason'] };
 
 export type RoundSummary = {
   outcome: RoundOutcome;

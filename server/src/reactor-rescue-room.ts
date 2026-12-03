@@ -123,7 +123,9 @@ export class ReactorRescueRoom extends Room<{ state: SynchronizedRoomState }> {
       // Without a usable request or round ID there is no safe reply correlation.
       if (!isActionId(roundId)) return;
       const seatId = this.clients.includes(client) ? this.#connectedHumanSeatId(client) : undefined;
-      const rejection = dispatchRoundAction(this.state, seatId ? { kind: 'human', seatId } : undefined, message);
+      const rejection = dispatchRoundAction(
+        this.state, seatId ? { kind: 'human', seatId } : undefined, message, this.#simulation?.acknowledgementsBySeat,
+      );
       const reply: ActionAcknowledgement = rejection
         ? { scope, requestId, roundId, result: 'rejected', code: rejection }
         : { scope, requestId, roundId, result: 'accepted' };
@@ -229,6 +231,7 @@ export class ReactorRescueRoom extends Room<{ state: SynchronizedRoomState }> {
     this.state.integrity = simulation.readings.integrity;
     if (simulation.readings.elapsedTicks === simulation.readings.durationTicks) {
       this.state.phase = 'expired';
+      simulation.acknowledgementsBySeat.clear();
       this.#stopRoundTimer();
     }
   }

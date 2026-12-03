@@ -6,6 +6,9 @@ type RoundAction = Extract<ActionRequest, { scope: 'round' }>;
 type ActionSource = { seatId: string; kind: 'human' | 'bot' };
 type ValidatedAction = { seatId: string; role: PlayerRole; action: RoundAction };
 type ActionHandlers = Partial<Record<RoundIntent['kind'], (action: ValidatedAction) => ActionRejectionCode | undefined>>;
+type ActionRecord = { fingerprint: string; rejection: ActionRejectionCode | undefined };
+export type RoundActionHistory = Map<string, Map<string, ActionRecord>>;
+const MAX_ACTIONS_PER_SEAT = 256;
 
 function parseRoundIntent(intent: Record<string, unknown>): RoundIntent | undefined {
   const { kind } = intent;
@@ -28,6 +31,7 @@ export function dispatchRoundAction(
   state: SynchronizedRoomState,
   source: ActionSource | undefined,
   payload: unknown,
+  history: RoundActionHistory | undefined,
   handlers: ActionHandlers = {},
 ): ActionRejectionCode | undefined {
   if (!isRecord(payload) || payload.scope !== 'round') return 'invalid-payload';
@@ -42,17 +46,25 @@ export function dispatchRoundAction(
   }
   const parsedIntent = parseRoundIntent(intent);
   if (!parsedIntent) return 'invalid-payload';
-  if (state.phase !== 'active') return 'wrong-phase';
+  if (state.phase !== 'active' || !history) return 'wrong-phase';
   if (!state.roundId || state.roundId !== roundId) return 'wrong-round';
   if (!source) return 'seat-not-eligible';
   const seat = state.crew.get(source.seatId);
   if (!seat || (source.kind === 'human' ? !seat.connected || seat.isBot : !seat.isBot)) return 'seat-not-eligible';
   if (!isPlayerRole(seat.role)) return 'role-required';
+  const fingerprint = JSON.stringify(parsedIntent);
+  const records = history.get(source.seatId) ?? new Map<string, ActionRecord>();
+  const previous = records.get(requestId);
+  if (previous) return previous.fingerprint === fingerprint ? previous.rejection : 'request-id-conflict';
+  // Keep old IDs until the round ends so a retry can never execute after eviction.
+  if (records.size >= MAX_ACTIONS_PER_SEAT) return 'action-history-full';
   const handle = handlers[parsedIntent.kind];
-  if (!handle) return 'invalid-payload';
-  return handle({
+  const rejection = handle ? handle({
     seatId: source.seatId,
     role: seat.role,
     action: { scope: 'round', requestId, roundId: state.roundId, intent: parsedIntent },
-  });
+  }) : 'invalid-payload';
+  records.set(requestId, { fingerprint, rejection });
+  history.set(source.seatId, records);
+  return rejection;
 }

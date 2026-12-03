@@ -1,7 +1,7 @@
-import type { ActionAcknowledgement, ActionRequest, CooperationRequestId } from '../../shared/src/multiplayer.ts';
+import type { ActionRequest, CooperationRequestId } from '../../shared/src/multiplayer.ts';
+import type { RoundActionHistory } from './round-action-dispatcher.ts';
 
 type RoundAction = Extract<ActionRequest, { scope: 'round' }>;
-type RoundAcknowledgement = Extract<ActionAcknowledgement, { scope: 'round' }>;
 const CRITICAL_TEMPERATURE = 80;
 
 type ReactorReadings = {
@@ -33,7 +33,7 @@ export function initializeReactorSimulation() {
     criticalExposureTicks: 0,
     queuedActions: [] as { seatId: string; action: RoundAction }[],
     cooldownsBySeat: new Map<string, Map<RoundAction['intent']['kind'], number>>(),
-    acknowledgementsBySeat: new Map<string, Map<string, RoundAcknowledgement>>(),
+    acknowledgementsBySeat: new Map() as RoundActionHistory,
     cooperation: { complete: false, request: null as CooperationRequest | null },
   };
 }

@@ -26,7 +26,8 @@ it('round-trips lobby intents and a rejected cooperation confirmation on the wir
 it('preserves the stable role and rejection vocabularies', () => {
   expect(PLAYER_ROLES).toEqual(['engineer', 'operator', 'technician', 'commander']);
   expect(ACTION_REJECTION_CODES).toEqual([
-    'invalid-payload', 'wrong-phase', 'wrong-round', 'seat-not-eligible', 'host-required',
+    'invalid-payload', 'wrong-phase', 'wrong-round', 'request-id-conflict', 'action-history-full',
+    'seat-not-eligible', 'host-required',
     'room-full', 'capacity-below-occupancy', 'bot-not-found', 'role-required', 'role-unavailable',
     'lobby-not-ready', 'on-cooldown', 'insufficient-energy', 'repair-request-already-open',
     'repair-request-not-active', 'same-seat', 'cooperation-already-complete',

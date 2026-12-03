@@ -124,6 +124,12 @@ Round acknowledgements go only to the originating client and echo the request ID
    - At tick 180, victory requires temperature at most 65, energy at least 20, integrity at least 60, and completed cooperation. If any resource fails, record an unstable-reactor defeat. If all three pass but cooperation is incomplete, record a cooperation defeat.
 4. Publish the resulting state. Once terminal, reject gameplay input and clear pending cooperative requests, the active incident, and any queued future actions. The same initial state, ordered intents, and tick sequence give the same result. Use explicit ticks in tests and keep clock and transport outside rule transitions.
 
+## Live reactor telemetry and events
+
+The room snapshot publishes authoritative temperature, energy, integrity, elapsed and duration ticks, and consecutive critical exposure ticks. Round time remaining is the duration minus elapsed ticks while active, and zero after termination. The active incident and expiration tick provide the incident countdown. Coordinated repair and emergency shutdown each expose their pending request, public requesting seat, and inclusive confirmation deadline. The snapshot also carries cooperation completion, shutdown usage, and the final outcome and reason.
+
+The snapshot retains the 32 newest round events in sequence order. A fresh round resets the feed. Events mark round start and end, incident start and end, entry into and recovery from critical exposure, and the opening, expiration, or completion of cooperative requests. Terminal cleanup clears pending state, with the round-ended event identifying the outcome. Repeated acknowledgements and unchanged telemetry do not add events. The feed carries only public round data. Action acknowledgements, including rejection reasons and client request IDs, stay on the originating connection.
+
 ## Example timelines
 
 The following values are measured after each tick and shown as temperature / energy / integrity.

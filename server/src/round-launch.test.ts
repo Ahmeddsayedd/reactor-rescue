@@ -28,6 +28,38 @@ async function sendActions(client: ClientRoom, ...actions: TestAction[]) {
 
 const launch = { requestId: 'launch', intent: { kind: 'launch-round' } };
 
+it('routes real SDK round messages through validation without applying gameplay effects', async () => {
+  const harness = await startMultiplayerHarness({});
+  try {
+    const host = await harness.createRoom<SynchronizedRoomState>(REACTOR_RESCUE_ROOM);
+    const { room } = controlRoomClock(host);
+    const request = { scope: 'round', requestId: 'gameplay', roundId: 'old', intent: { kind: 'cool' } };
+    const replies: ActionAcknowledgement[] = [];
+    host.onMessage<ActionAcknowledgement>(ACTION_ACKNOWLEDGEMENT_MESSAGE, (ack) => {
+      if (ack.scope === 'round') replies.push(ack);
+    });
+    host.send(ACTION_MESSAGE, request);
+    await vi.waitFor(() => expect(replies[0]).toMatchObject({ result: 'rejected', code: 'wrong-phase' }));
+    await ready(host, 'engineer');
+    await sendActions(host, launch);
+    const roundId = room.state.roundId;
+    expect(roundId).toBeDefined();
+    const before = room.state.toJSON();
+    host.send(ACTION_MESSAGE, request);
+    host.send(ACTION_MESSAGE, { ...request, roundId, actorId: room.state.hostSeatId });
+    host.send(ACTION_MESSAGE, { ...request, roundId });
+    await vi.waitFor(() => expect(replies).toHaveLength(4));
+    expect(replies.slice(1)).toEqual([
+      expect.objectContaining({ result: 'rejected', code: 'wrong-round' }),
+      expect.objectContaining({ result: 'rejected', code: 'identity-claim-not-allowed' }),
+      expect.objectContaining({ result: 'rejected', code: 'invalid-payload' }),
+    ]);
+    expect(room.state.toJSON()).toEqual(before);
+  } finally {
+    await harness.close();
+  }
+});
+
 function controlRoomClock(client: ClientRoom) {
   const room = matchMaker.getLocalRoomById(client.roomId);
   if (!(room instanceof ReactorRescueRoom)) throw new Error('Expected production room');

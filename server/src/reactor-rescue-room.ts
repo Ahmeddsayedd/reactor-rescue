@@ -3,28 +3,18 @@ import { matchMaker, Room, ServerError, type Client, type Delayed } from '@colys
 import {
   ACTION_ACKNOWLEDGEMENT_MESSAGE, ACTION_MESSAGE, ADMISSION_UNAVAILABLE_MATCHMAKE_CODE,
   DEFAULT_CREW_SIZE, IDENTITY_CLAIM_MATCHMAKE_CODE, INVALID_CAPACITY_MATCHMAKE_CODE, ROOM_FULL_MATCHMAKE_CODE,
-  MULTIPLAYER_PROTOCOL_VERSION, PLAYER_ROLES, PROTOCOL_INCOMPATIBLE_MATCHMAKE_CODE, YOUR_SEAT_MESSAGE,
+  MULTIPLAYER_PROTOCOL_VERSION, PROTOCOL_INCOMPATIBLE_MATCHMAKE_CODE, YOUR_SEAT_MESSAGE,
   type ActionAcknowledgement, type ActionRejectionCode, type PlayerRole,
 } from '../../shared/src/multiplayer.ts';
+import { hasIdentityClaim, isActionId, isPlayerRole, isRecord } from './action-validation.ts';
 import { validateDisplayName } from './display-name.ts';
 import { advanceReactorHeat, applyReactorDamage, consumeReactorEnergy, initializeReactorSimulation } from './reactor-simulation.ts';
 import type { RoomCodes } from './room-codes.ts';
 import { CrewSeatState, SynchronizedRoomState } from './room-state.ts';
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
-function hasIdentityClaim(value: Record<string, unknown>) {
-  return ['playerId', 'seatId', 'hostSeatId', 'sessionId', 'reconnectionToken'].some((key) => Object.hasOwn(value, key));
-}
+import { dispatchRoundAction } from './round-action-dispatcher.ts';
 
 function isCrewSize(value: unknown) {
   return value === 2 || value === 3 || value === 4;
-}
-
-function isPlayerRole(value: unknown): value is PlayerRole {
-  return PLAYER_ROLES.some((role) => role === value);
 }
 
 export class ReactorRescueRoom extends Room<{ state: SynchronizedRoomState }> {
@@ -57,7 +47,7 @@ export class ReactorRescueRoom extends Room<{ state: SynchronizedRoomState }> {
     this.setState(state);
     this.#code = this.#roomCodes.assign(this.roomId);
     state.roomCode = this.#code;
-    this.onMessage<unknown>(ACTION_MESSAGE, (client, message) => this.#handleLobbyAction(client, message));
+    this.onMessage<unknown>(ACTION_MESSAGE, (client, message) => this.#handleAction(client, message));
   }
 
   checkAdmission() {
@@ -126,10 +116,21 @@ export class ReactorRescueRoom extends Room<{ state: SynchronizedRoomState }> {
     if (this.state.hostSeatId === seatId) this.#selectHost();
   }
 
-  async #handleLobbyAction(client: Client, message: unknown) {
-    if (!isRecord(message) || message.scope !== 'lobby') return;
-    const { requestId } = message;
-    if (typeof requestId !== 'string' || requestId.length === 0 || requestId.length > 128) return;
+  async #handleAction(client: Client, message: unknown) {
+    if (!isRecord(message) || !isActionId(message.requestId)) return;
+    const { requestId, scope, roundId } = message;
+    if (scope === 'round') {
+      // Without a usable request or round ID there is no safe reply correlation.
+      if (!isActionId(roundId)) return;
+      const seatId = this.clients.includes(client) ? this.#connectedHumanSeatId(client) : undefined;
+      const rejection = dispatchRoundAction(this.state, seatId ? { kind: 'human', seatId } : undefined, message);
+      const reply: ActionAcknowledgement = rejection
+        ? { scope, requestId, roundId, result: 'rejected', code: rejection }
+        : { scope, requestId, roundId, result: 'accepted' };
+      client.send(ACTION_ACKNOWLEDGEMENT_MESSAGE, reply);
+      return;
+    }
+    if (scope !== 'lobby') return;
 
     const code = await this.#applyLobbyAction(client, message);
     const acknowledgement: ActionAcknowledgement = code

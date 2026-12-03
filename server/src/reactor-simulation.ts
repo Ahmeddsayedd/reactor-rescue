@@ -20,6 +20,12 @@ const COMMANDER_REPAIR_WINDOW = 10;
 const COORDINATED_REQUEST_COOLDOWN_TICKS = 6;
 const COORDINATED_REPAIR_COST = 8;
 const COORDINATED_REPAIR_RECOVERY = 16;
+const SHUTDOWN_MINIMUM_TEMPERATURE = 80;
+const SHUTDOWN_WINDOW = 6;
+const COMMANDER_SHUTDOWN_WINDOW = 9;
+const SHUTDOWN_ARM_COOLDOWN_TICKS = 10;
+const SHUTDOWN_COST = 12;
+const SHUTDOWN_TEMPERATURE_REDUCTION = 30;
 
 type ReactorReadings = {
   temperature: number;
@@ -52,6 +58,7 @@ export function initializeReactorSimulation() {
     cooldownsBySeat: new Map<string, Map<RoundAction['intent']['kind'], number>>(),
     acknowledgementsBySeat: new Map() as RoundActionHistory,
     cooperation: { complete: false, request: null as CooperationRequest | null },
+    shutdown: { used: false, request: null as CooperationRequest | null },
   };
 }
 
@@ -174,9 +181,51 @@ export function confirmCoordinatedRepair(
   cooperation.complete = true;
 }
 
-export function expireCoordinatedRepair(simulation: ReturnType<typeof initializeReactorSimulation>) {
-  const { cooperation, readings } = simulation;
-  if (cooperation.request && readings.elapsedTicks > cooperation.request.lastEligibleTick) {
-    cooperation.request = null;
+export function armEmergencyShutdown(
+  simulation: ReturnType<typeof initializeReactorSimulation>,
+  seatId: string,
+  role: PlayerRole,
+  id: CooperationRequestId,
+) {
+  const { shutdown, cooldownsBySeat, readings } = simulation;
+  if (shutdown.used) return 'shutdown-already-used';
+  if (readings.temperature < SHUTDOWN_MINIMUM_TEMPERATURE) return 'shutdown-temperature-too-low';
+  if (shutdown.request) return 'shutdown-request-already-open';
+  const cooldowns = cooldownsBySeat.get(seatId);
+  if (readings.elapsedTicks < (cooldowns?.get('arm-emergency-shutdown') ?? 0)) return 'on-cooldown';
+
+  const window = role === 'commander' ? COMMANDER_SHUTDOWN_WINDOW : SHUTDOWN_WINDOW;
+  shutdown.request = { id, requestingSeatId: seatId, lastEligibleTick: readings.elapsedTicks + window };
+  const seatCooldowns = cooldowns ?? new Map<RoundAction['intent']['kind'], number>();
+  seatCooldowns.set('arm-emergency-shutdown', readings.elapsedTicks + SHUTDOWN_ARM_COOLDOWN_TICKS);
+  cooldownsBySeat.set(seatId, seatCooldowns);
+}
+
+export function confirmEmergencyShutdown(
+  simulation: ReturnType<typeof initializeReactorSimulation>,
+  seatId: string,
+  id: CooperationRequestId,
+) {
+  const { shutdown, readings } = simulation;
+  if (shutdown.used) return 'shutdown-already-used';
+  const { request } = shutdown;
+  if (!request || request.id !== id || readings.elapsedTicks > request.lastEligibleTick) {
+    return 'shutdown-request-not-active';
+  }
+  if (request.requestingSeatId === seatId) return 'same-seat';
+  if (readings.temperature < SHUTDOWN_MINIMUM_TEMPERATURE) return 'shutdown-temperature-too-low';
+  if (!trySpendReactorEnergy(simulation, SHUTDOWN_COST)) return 'insufficient-energy';
+
+  readings.temperature = Math.max(0, readings.temperature - SHUTDOWN_TEMPERATURE_REDUCTION);
+  shutdown.request = null;
+  shutdown.used = true;
+}
+
+export function expireCooperationRequests(simulation: ReturnType<typeof initializeReactorSimulation>) {
+  const { cooperation, shutdown, readings } = simulation;
+  for (const pending of [cooperation, shutdown]) {
+    if (pending.request && readings.elapsedTicks > pending.request.lastEligibleTick) {
+      pending.request = null;
+    }
   }
 }

@@ -14,11 +14,11 @@ export const CrewSeatState = schema({
   joinOrder: t.uint32().optional(),
 }, 'CrewSeatState');
 
-export const CoordinatedRepairRequestState = schema({
+export const CooperationRequestState = schema({
   id: t.string<CooperationRequestId>().default(''),
   requestingSeatId: t.string().default(''),
   lastEligibleTick: t.uint16().default(0),
-}, 'CoordinatedRepairRequestState');
+}, 'CooperationRequestState');
 
 /** Public state written by the server. Roster keys identify seats, not sessions. */
 export const SynchronizedRoomState = schema({
@@ -35,6 +35,8 @@ export const SynchronizedRoomState = schema({
   hostSeatId: t.string().optional(),
   lobbyReady: t.boolean().default(false),
   cooperationComplete: t.boolean().default(false),
-  coordinatedRepairRequest: t.ref(CoordinatedRepairRequestState).optional(),
+  coordinatedRepairRequest: t.ref(CooperationRequestState).optional(),
+  emergencyShutdownUsed: t.boolean().default(false),
+  emergencyShutdownRequest: t.ref(CooperationRequestState).optional(),
 }, 'SynchronizedRoomState');
 export type SynchronizedRoomState = SchemaType<typeof SynchronizedRoomState>;

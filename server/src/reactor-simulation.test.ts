@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest';
 import {
   advanceReactorHeat, applyReactorDamage, confirmCoordinatedRepair, consumeReactorEnergy, coolReactor,
-  expireCoordinatedRepair, initializeReactorSimulation, repairReactor, requestCoordinatedRepair,
+  expireCooperationRequests, initializeReactorSimulation, repairReactor, requestCoordinatedRepair,
   routeReactorPower, trySpendReactorEnergy,
 } from './reactor-simulation.ts';
 
@@ -15,7 +15,7 @@ it.each([['engineer', 8, 40, 56], ['commander', 10, 100, 100]] as const)(
     expect(simulation.cooldownsBySeat.get('origin')?.get('request-coordinated-repair')).toBe(26);
     expect(simulation.readings.energy).toBe(8);
     simulation.readings.elapsedTicks += window;
-    expireCoordinatedRepair(simulation);
+    expireCooperationRequests(simulation);
     expect(confirmCoordinatedRepair(simulation, 'other', 'request')).toBeUndefined();
     expect(simulation.readings).toMatchObject({ integrity: finalIntegrity, energy: 0 });
     expect(simulation.cooperation).toEqual({ request: null, complete: true });
@@ -37,7 +37,7 @@ it('preserves pending cooperation on rejected confirmations and cannot confirm e
   const expired = structuredClone(simulation);
   expect(confirmCoordinatedRepair(simulation, 'other', 'first')).toBe('repair-request-not-active');
   expect(simulation).toEqual(expired);
-  expireCoordinatedRepair(simulation);
+  expireCooperationRequests(simulation);
   expect(simulation.cooperation).toEqual({ request: null, complete: false });
   expect(requestCoordinatedRepair(simulation, 'origin', 'technician', 'second')).toBeUndefined();
   const reopened = structuredClone(simulation);
@@ -207,6 +207,7 @@ it('initializes documented readings and independent round data on every call', (
     cooldownsBySeat: new Map(),
     acknowledgementsBySeat: new Map(),
     cooperation: { complete: false, request: null },
+    shutdown: { used: false, request: null },
   });
   expect(second).toEqual(first);
 

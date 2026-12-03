@@ -40,7 +40,7 @@ In the lobby, `set-ready` accepts a Boolean for the sender's own connected human
 
 The browser opts in to a targeted `your-seat` message containing its public seat ID. It uses that ID with the synchronized host and readiness fields to present launch eligibility. The server still authorizes the command against the actual connection.
 
-An accepted launch starts one room-scoped timer. Each scheduled second advances the server by one logical tick, and the client displays `durationTicks - elapsedTicks` from the synchronized snapshot. Tick 180 enters the terminal `expired` phase and clears the timer. Room disposal also clears it. The deadline currently records time expiry alone. Reactor mechanics and outcome evaluation are future increments.
+An accepted launch starts one room-scoped timer. Each scheduled second advances the server by one logical tick, and the client displays `durationTicks - elapsedTicks` from the synchronized snapshot. Tick 180 enters the terminal `expired` phase and clears the timer. Room disposal also clears it. The deadline currently records time expiry alone. Outcome evaluation is a future increment.
 
 The server initializes a fresh simulation after validating launch. It publishes temperature 40, energy 70, integrity 90, and elapsed tick zero in the launch snapshot. Each round owns its empty action queue, seat cooldowns, acknowledgement history, and cooperation state. A rejected launch leaves the current simulation intact. Future replay can use the same initializer for the next accepted launch.
 
@@ -53,6 +53,8 @@ The adapter reports `protocol-incompatible`, `invalid-room-code`, `room-unavaila
 ## Reactor rules
 
 These integer values are initial defaults for playtesting.
+
+The current heat step adds 1 per active tick and clamps the result to 0–100. The server counts consecutive ticks whose resulting temperature is 80 or higher. A resulting temperature below 80 resets the exposure count, so recovery is evaluated after drift. Temperature is synchronized to clients. Damage and outcome evaluation remain future increments.
 
 | Resource | Initial | Range | End-of-step behavior |
 | --- | ---: | --- | --- |

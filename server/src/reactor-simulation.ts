@@ -29,9 +29,18 @@ type CooperationRequest = {
 export function initializeReactorSimulation() {
   return {
     readings: { ...initialReactorReadings },
+    criticalExposureTicks: 0,
     queuedActions: [] as { seatId: string; action: RoundAction }[],
     cooldownsBySeat: new Map<string, Map<RoundAction['intent']['kind'], number>>(),
     acknowledgementsBySeat: new Map<string, Map<string, RoundAcknowledgement>>(),
     cooperation: { complete: false, request: null as CooperationRequest | null },
   };
+}
+
+export function advanceReactorHeat(simulation: ReturnType<typeof initializeReactorSimulation>) {
+  const { readings } = simulation;
+  readings.temperature = Math.max(0, Math.min(100, readings.temperature + 1));
+  simulation.criticalExposureTicks = readings.temperature >= 80
+    ? simulation.criticalExposureTicks + 1
+    : 0;
 }

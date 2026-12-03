@@ -359,13 +359,13 @@ it('synchronizes emergency shutdown across clients and isolates requests by room
       .toEqual([expect.objectContaining({ code: 'shutdown-already-used' })]);
     expect(room.state.toJSON()).toEqual(after);
 
-    for (let tick = 0; tick < 179; tick++) soloTimer.tick(1_000);
+    for (let tick = 0; tick < 47; tick++) soloTimer.tick(1_000);
     expect(await sendActions(solo, { ...arm, roundId: soloRoundId }))
       .toEqual([expect.objectContaining({ result: 'accepted' })]);
-    await waitForRoomState(solo, (state) => state.emergencyShutdownRequest?.lastEligibleTick === 185);
-    soloTimer.tick(1_000);
+    await waitForRoomState(solo, (state) => state.emergencyShutdownRequest?.lastEligibleTick === 53);
+    for (let tick = 47; tick < 50; tick++) soloTimer.tick(1_000);
     await waitForRoomState(solo, (state) =>
-      state.phase === 'expired' && !state.emergencyShutdownRequest && !state.emergencyShutdownUsed);
+      state.phase === 'ended' && !state.emergencyShutdownRequest && !state.emergencyShutdownUsed);
     expect(room.state.toJSON()).toEqual(after);
   } finally {
     await harness.close();
@@ -461,37 +461,33 @@ it('launches one round across two clients despite duplicate and back-to-back req
       state.elapsedTicks === 40 && state.temperature === 81 && state.integrity === 88
       && state.activeIncident === 'cooling-malfunction' && state.incidentExpirationTick === 50)));
     expect(soloClock.room.state.activeIncident).toBeUndefined();
-    for (let second = 41; second <= 50; second++) timer.tick(1_000);
-    await Promise.all([host, guest].map((client) => waitForRoomState(client, (state) =>
-      state.elapsedTicks === 50 && state.activeIncident === undefined && state.incidentExpirationTick === undefined)));
-    for (let second = 51; second <= 69; second++) timer.tick(1_000);
-    expect(hostClock.room.state).toMatchObject({ energy: 1, integrity: 30 });
-    timer.tick(1_000);
-    expect(hostClock.room.state).toMatchObject({ energy: 0, integrity: 27 });
-    for (let second = 71; second <= 90; second++) timer.tick(1_000);
-    await Promise.all([host, guest].map((client) => waitForRoomState(client, (state) =>
-      state.elapsedTicks === 90 && state.activeIncident === 'power-fluctuation' && state.incidentExpirationTick === 102)));
-    for (let second = 91; second <= 140; second++) timer.tick(1_000);
-    await Promise.all([host, guest].map((client) => waitForRoomState(client, (state) =>
-      state.elapsedTicks === 140 && state.activeIncident === 'structural-instability' && state.incidentExpirationTick === 155)));
-    for (let second = 141; second <= 179; second++) timer.tick(1_000);
-    expect(hostClock.room.state).toMatchObject({ elapsedTicks: 179, phase: 'active' });
+    for (let second = 41; second <= 49; second++) timer.tick(1_000);
+    expect(hostClock.room.state).toMatchObject({ elapsedTicks: 49, phase: 'active', temperature: 99 });
+    const roundId = hostClock.room.state.roundId;
+    if (!roundId) throw new Error('Expected an active round');
+    const round = { scope: 'round', roundId } as const;
+    expect(await sendActions(host, { ...round, requestId: 'repair', intent: { kind: 'request-coordinated-repair' } }))
+      .toEqual([expect.objectContaining({ result: 'accepted' })]);
+    expect(hostClock.room.state.coordinatedRepairRequest).toBeDefined();
     expect(timer.active).toBe(true);
     timer.tick(1_000);
     await Promise.all([host, guest].map(async (client) => {
-      const deadline = await waitForRoomState(client, (state) => state.phase === 'expired');
-      expect(deadline.elapsedTicks).toBe(180);
-      expect(deadline.temperature).toBe(100);
-      expect(deadline.energy).toBe(0);
-      expect(deadline.integrity).toBe(0);
-      expect(deadline.activeIncident).toBeUndefined();
-      expect(deadline.incidentExpirationTick).toBeUndefined();
+      const ended = await waitForRoomState(client, (state) => state.phase === 'ended');
+      expect(ended).toMatchObject({
+        elapsedTicks: 50, temperature: 100, energy: 20, integrity: 68, outcome: 'defeat', outcomeReason: 'meltdown',
+      });
+      expect(ended.activeIncident).toBeUndefined();
+      expect(ended.incidentExpirationTick).toBeUndefined();
+      expect(ended.coordinatedRepairRequest).toBeUndefined();
     }));
     expect(timer.active).toBe(false);
     expect(clear).toHaveBeenCalledTimes(1);
     const finished = hostClock.room.state.toJSON();
     timer.tick(1_000);
+    expect(await sendActions(host, { ...round, requestId: 'too-late', intent: { kind: 'cool' } }))
+      .toEqual([expect.objectContaining({ result: 'rejected', code: 'wrong-phase' })]);
     expect(hostClock.room.state.toJSON()).toEqual(finished);
+    expect(clear).toHaveBeenCalledTimes(1);
     expect(soloClock.room.state.temperature).toBe(41);
     expect(soloClock.room.state.energy).toBe(69);
     expect(soloClock.room.state.integrity).toBe(90);
@@ -502,6 +498,110 @@ it('launches one round across two clients despite duplicate and back-to-back req
     await harness.close();
   }
   verifyDisposal?.();
+});
+
+it('wins with distinct-seat repair and ends a separate stable round without cooperation at the deadline', async () => {
+  const harness = await startMultiplayerHarness({});
+  try {
+    const host = await harness.createRoom<SynchronizedRoomState>(REACTOR_RESCUE_ROOM);
+    const guest = await harness.joinRoom<SynchronizedRoomState>(host.roomId);
+    const solo = await harness.createRoom<SynchronizedRoomState>(REACTOR_RESCUE_ROOM);
+    const crew = controlRoomClock(host);
+    const independent = controlRoomClock(solo);
+    await ready(host, 'engineer');
+    await ready(guest, 'operator');
+    await ready(solo, 'engineer');
+    await sendActions(host, launch);
+    await sendActions(solo, launch);
+    const winningRoundId = crew.room.state.roundId;
+    const soloRoundId = independent.room.state.roundId;
+    const winningTimer = crew.scheduled.mock.results[0]?.value;
+    const soloTimer = independent.scheduled.mock.results[0]?.value;
+    if (!winningRoundId || !soloRoundId || !winningTimer || !soloTimer) throw new Error('Expected two active rounds');
+
+    async function stabilize(client: ClientRoom, roundId: string, tick: number) {
+      const request = { scope: 'round', roundId } as const;
+      const replies = await sendActions(client,
+        { ...request, requestId: `route-${tick}`, intent: { kind: 'route-power' } },
+        { ...request, requestId: `cool-${tick}`, intent: { kind: 'cool' } },
+      );
+      expect(replies.map((reply) => reply.result)).toEqual(['accepted', 'accepted']);
+    }
+
+    for (let tick = 1; tick <= 179; tick++) {
+      winningTimer.tick(1_000);
+      soloTimer.tick(1_000);
+      if (tick % 10 === 5) await Promise.all([stabilize(host, winningRoundId, tick), stabilize(solo, soloRoundId, tick)]);
+      if (tick === 60) {
+        expect(await sendActions(host, {
+          scope: 'round', roundId: winningRoundId, requestId: 'open', intent: { kind: 'request-coordinated-repair' },
+        })).toEqual([expect.objectContaining({ result: 'accepted' })]);
+      }
+      if (tick === 63) {
+        const request = crew.room.state.coordinatedRepairRequest;
+        if (!request) throw new Error('Expected a pending repair request');
+        expect(await sendActions(guest, {
+          scope: 'round', roundId: winningRoundId, requestId: 'confirm',
+          intent: { kind: 'confirm-coordinated-repair', cooperationRequestId: request.id },
+        })).toEqual([expect.objectContaining({ result: 'accepted' })]);
+      }
+      if (tick === 90 || tick === 140) {
+        const kind = tick === 90 ? 'power-fluctuation' : 'structural-instability';
+        await Promise.all([host, guest].map((client) => waitForRoomState(client, (state) =>
+          state.elapsedTicks === tick && state.activeIncident === kind)));
+      }
+    }
+    expect(crew.room.state).toMatchObject({ elapsedTicks: 179, phase: 'active', cooperationComplete: true });
+    expect(independent.room.state).toMatchObject({ elapsedTicks: 179, phase: 'active', cooperationComplete: false });
+    winningTimer.tick(1_000);
+    const victory = await Promise.all([host, guest].map((client) => waitForRoomState(client, (state) =>
+      state.phase === 'ended' && state.outcome === 'victory' && state.outcomeReason === 'stabilized')));
+    for (const state of victory) {
+      expect(state).toMatchObject({ elapsedTicks: 180, temperature: 47, energy: 59, integrity: 85 });
+    }
+    expect(independent.room.state.phase).toBe('active');
+    soloTimer.tick(1_000);
+    const defeat = await waitForRoomState(solo, (state) => state.phase === 'ended');
+    expect(defeat).toMatchObject({
+      elapsedTicks: 180, temperature: 47, energy: 67, integrity: 75,
+      outcome: 'defeat', outcomeReason: 'cooperation-incomplete',
+    });
+  } finally {
+    await harness.close();
+  }
+});
+
+it('keeps playing through sustained heat and depleted energy until integrity fails', async () => {
+  const harness = await startMultiplayerHarness({});
+  try {
+    const host = await harness.createRoom<SynchronizedRoomState>(REACTOR_RESCUE_ROOM);
+    const { room, scheduled } = controlRoomClock(host);
+    await ready(host, 'engineer');
+    await sendActions(host, launch);
+    const timer = scheduled.mock.results[0]?.value;
+    const { roundId } = room.state;
+    if (!timer || !roundId) throw new Error('Expected an active round');
+    const round = { scope: 'round', roundId } as const;
+    for (let tick = 1; tick <= 78; tick++) {
+      timer.tick(1_000);
+      if (tick === 58) {
+        expect(await sendActions(host, { ...round, requestId: 'route', intent: { kind: 'route-power' } }))
+          .toEqual([expect.objectContaining({ result: 'accepted' })]);
+      }
+      if (tick === 48 || tick === 58 || tick === 68) {
+        expect(await sendActions(host, { ...round, requestId: `cool-${tick}`, intent: { kind: 'cool' } }))
+          .toEqual([expect.objectContaining({ result: 'accepted' })]);
+      }
+    }
+    expect(room.state).toMatchObject({ phase: 'active', elapsedTicks: 78, temperature: 93, energy: 0, integrity: 3 });
+    timer.tick(1_000);
+    const ended = await waitForRoomState(host, (state) => state.phase === 'ended');
+    expect(ended).toMatchObject({
+      elapsedTicks: 79, temperature: 94, energy: 0, integrity: 0, outcome: 'defeat', outcomeReason: 'system-failure',
+    });
+  } finally {
+    await harness.close();
+  }
 });
 
 it('rejects unauthorized, malformed, unready, and invalid-crew launches without mutation', async () => {

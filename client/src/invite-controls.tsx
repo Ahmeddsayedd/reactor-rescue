@@ -93,7 +93,7 @@ export function InviteControls({ page }: { page: URL }) {
         Round in progress. The lobby is closed to new players. Time remaining:{' '}
         {state.durationTicks - state.elapsedTicks} seconds
       </p>}
-      {state?.phase === 'expired' && <p role="status">Time is up.</p>}
+      {state?.phase === 'ended' && <p role="status">Round ended.</p>}
       {rejection && <p role="alert">{rejection === 'role-unavailable'
         ? 'That specialty was taken. Choose another.'
         : rejection === 'role-required'

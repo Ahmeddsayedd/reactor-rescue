@@ -6,7 +6,7 @@ export const ACTION_MESSAGE = 'action';
 export const ACTION_ACKNOWLEDGEMENT_MESSAGE = 'action-acknowledgement';
 export const YOUR_SEAT_MESSAGE = 'your-seat';
 export const REACTOR_RESCUE_ROOM = 'reactor-rescue';
-export const MULTIPLAYER_PROTOCOL_VERSION = 6;
+export const MULTIPLAYER_PROTOCOL_VERSION = 7;
 
 export type StationIncidentKind = 'cooling-malfunction' | 'power-fluctuation' | 'structural-instability';
 
@@ -114,6 +114,6 @@ export type RoundSummary = {
 export type RoundState =
   | { phase: 'lobby' }
   | { phase: 'active'; roundId: RoundId }
-  | { phase: 'expired'; roundId: RoundId }
+  | { phase: 'ended'; roundId: RoundId; outcome: RoundOutcome }
   | { phase: 'summary'; roundId: RoundId; summary: RoundSummary };
 export type RoundPhase = RoundState['phase'];

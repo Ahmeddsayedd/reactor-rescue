@@ -1,7 +1,7 @@
 import { schema, t, type SchemaType } from '@colyseus/schema';
 import {
   DEFAULT_CREW_SIZE, type CooperationRequestId, type CrewSize, type PlayerRole, type RoundId, type RoundPhase,
-  type StationIncidentKind,
+  type RoundOutcome, type StationIncidentKind,
 } from '../../shared/src/multiplayer.ts';
 import { initialReactorReadings } from './reactor-simulation.ts';
 
@@ -41,5 +41,7 @@ export const SynchronizedRoomState = schema({
   emergencyShutdownRequest: t.ref(CooperationRequestState).optional(),
   activeIncident: t.string<StationIncidentKind>().optional(),
   incidentExpirationTick: t.uint16().optional(),
+  outcome: t.string<RoundOutcome['result']>().optional(),
+  outcomeReason: t.string<RoundOutcome['reason']>().optional(),
 }, 'SynchronizedRoomState');
 export type SynchronizedRoomState = SchemaType<typeof SynchronizedRoomState>;

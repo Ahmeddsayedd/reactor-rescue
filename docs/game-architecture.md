@@ -29,7 +29,7 @@ Matchmaking reports `room-full` (460), `invalid-capacity` (461), or `admission-u
 | Lobby | The human host selects a capacity of two, three, or four seats and can add or remove bot seats. Removing a bot frees its seat for a human. Slots cannot be overbooked. Humans select distinct specialties and mark themselves ready. |
 | Launch | Only the host can launch. At least one human must be connected, and every human seat must be connected, assigned a specialty, and ready. The server fills remaining seats with bots and assigns them unused specialties in table order. The server allocates one new round ID and resets the simulation. |
 | Active | The server advances one logical tick per simulated second. The round ends on a hard loss or after tick 180. Seats and specialties stay fixed. A permitted reconnect restores the same seat. A bot replacing a departed player inherits that seat, including its cooldowns and cooperation identity. |
-| Victory or defeat | The server finalizes exactly once and publishes a summary with the result, reason, elapsed ticks, final resources, and cooperation result. Ticks and gameplay actions stop. |
+| Victory or defeat | The server finalizes exactly once and publishes the result and reason alongside the final synchronized readings and cooperation state. Ticks and gameplay actions stop. |
 | Replay | Only the host can return the room to the lobby. The room code, capacity, connected humans, selected specialties, and explicitly configured bots carry over. Launch-fill bots are discarded and human readiness resets. A later launch takes a fresh round ID and starts with fresh resources, cooldowns, requests, and cooperation state. |
 
 In the lobby, `select-role` assigns Engineer, Operator, Technician, or Commander to the sender's own seat. The server checks availability and changes the assignment together. A successful role change clears readiness and releases the previous role. Selecting the same role leaves readiness as it was. Conflicts return `role-unavailable`, unrecognized roles return `invalid-role`, and requests outside the lobby return `wrong-phase`. Any two distinct specialties are valid for a two-seat crew.
@@ -40,7 +40,7 @@ In the lobby, `set-ready` accepts a Boolean for the sender's own connected human
 
 The browser opts in to a targeted `your-seat` message containing its public seat ID. It uses that ID with the synchronized host and readiness fields to present launch eligibility. The server still authorizes the command against the actual connection.
 
-An accepted launch starts one room-scoped timer. Each scheduled second advances the server by one logical tick, and the client displays `durationTicks - elapsedTicks` from the synchronized snapshot. Tick 180 enters the terminal `expired` phase and clears the timer. Room disposal also clears it. The deadline currently records time expiry alone. Outcome evaluation is a future increment.
+An accepted launch starts one room-scoped timer. Each scheduled second advances the server by one logical tick, and the client displays `durationTicks - elapsedTicks` from the synchronized snapshot. The server evaluates the outcome after each complete tick. A hard defeat or the evaluation at tick 180 enters the terminal `ended` phase and clears the timer. Room disposal also clears the timer.
 
 The server initializes a fresh simulation after validating launch. It publishes temperature 40, energy 70, integrity 90, and elapsed tick zero in the launch snapshot. Each round owns its empty action queue, seat cooldowns, acknowledgement history, and cooperation state. A rejected launch leaves the current simulation intact. Future replay can use the same initializer for the next accepted launch.
 
@@ -54,11 +54,11 @@ The adapter reports `protocol-incompatible`, `invalid-room-code`, `room-unavaila
 
 These integer values are initial defaults for playtesting.
 
-The current heat step adds 1 per active tick and clamps the result to 0–100. The server counts consecutive ticks whose resulting temperature is 80 or higher. A resulting temperature below 80 resets the exposure count, so recovery is evaluated after drift. Temperature is synchronized to clients.
+The current heat step adds 1 per active tick and clamps the result to 0–100. The server counts consecutive ticks whose resulting temperature is 80 or higher. A resulting temperature below 80 resets the exposure count, so recovery is evaluated after drift. Sustained heat below 100 never independently ends the round. The existing heat-based integrity damage still applies. Temperature is synchronized to clients.
 
 The active tick also consumes 1 energy from the shared reserve, starting at 70 and clamping to 0–100. Clients receive the resulting reserve in the room snapshot. The server's expenditure helper accepts whole, nonnegative costs only when the reserve covers the full cost. Rejected expenditures leave the simulation intact. Gameplay action handlers can use the helper after validating other preconditions.
 
-After both drift steps, heat at 80 or above costs 2 integrity and an empty energy reserve costs 1. The server adds the damage, clamps integrity to 0–100, and synchronizes it with the other readings. The damage step reports zero integrity for future outcome evaluation. The round clock still governs when the current round ends.
+After both drift steps, heat at 80 or above costs 2 integrity and an empty energy reserve costs 1. The server adds the damage, clamps integrity to 0–100, and uses the resulting integrity to evaluate the outcome before synchronizing the readings.
 
 | Resource | Initial | Range | End-of-step behavior |
 | --- | ---: | --- | --- |
@@ -120,9 +120,9 @@ Round acknowledgements go only to the originating client and echo the request ID
 3. Apply drift, including any incident modifiers, and then damage using the resulting temperature and energy plus any direct incident damage. Resolve outcomes in this order:
    - Temperature at 100 means defeat by meltdown.
    - Otherwise, integrity at 0 means defeat by system failure.
-   - If neither hard loss applies, continue until tick 180.
+   - If neither hard loss applies, continue until tick 180. An empty reserve contributes integrity damage and never independently ends the round.
    - At tick 180, victory requires temperature at most 65, energy at least 20, integrity at least 60, and completed cooperation. If any resource fails, record an unstable-reactor defeat. If all three pass but cooperation is incomplete, record a cooperation defeat.
-4. Publish the resulting state. Once terminal, reject gameplay input and discard any queued future actions. The same initial state, ordered intents, and tick sequence give the same result. Use explicit ticks in tests and keep clock and transport outside rule transitions.
+4. Publish the resulting state. Once terminal, reject gameplay input and clear pending cooperative requests, the active incident, and any queued future actions. The same initial state, ordered intents, and tick sequence give the same result. Use explicit ticks in tests and keep clock and transport outside rule transitions.
 
 ## Example timelines
 
@@ -130,6 +130,6 @@ The following values are measured after each tick and shown as temperature / ene
 
 | Scenario | Timeline | Result |
 | --- | --- | --- |
-| Two-seat crew | At ticks 5, 15, …, 175, an Engineer routes power and a Technician cools, in that order. At tick 60 the Technician requests coordinated repair. At tick 63 the Engineer confirms and the reactor reaches 49 / 71 / 100. | At tick 180, 58 / 88 / 100 and cooperation complete produces victory. |
-| Stable solo actions | A Technician issues the same basic routing and cooling sequence with the second seat idle. The Technician can request coordinated repair but cannot confirm their own request. | At tick 180, 58 / 88 / 90 passes all resource thresholds. The incomplete cooperation objective causes defeat. |
-| Unattended reactor | The crew sends no actions. Heat damage starts at tick 40. | At tick 60, 100 / 10 / 48 causes a meltdown before the deadline. |
+| Two-seat crew | At ticks 5, 15, and every ten ticks through 175, an Engineer routes power and then cools. At tick 60 the Engineer requests coordinated repair. At tick 63 the other seat confirms, and the reactor reaches 47 / 71 / 100. | At tick 180, 47 / 59 / 85 and cooperation complete produces victory. |
+| Stable solo actions | An Engineer follows the same routing and cooling sequence. A single seat cannot confirm its own coordinated repair request. | At tick 180, 47 / 67 / 75 passes all resource thresholds. The incomplete cooperation objective causes defeat. |
+| Unattended reactor | The crew sends no actions. Heat damage starts at tick 40. | At tick 50, 100 / 20 / 68 causes a meltdown before the deadline. |

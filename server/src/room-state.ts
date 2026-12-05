@@ -1,7 +1,7 @@
 import { schema, t, type SchemaType } from '@colyseus/schema';
 import {
   DEFAULT_CREW_SIZE, type BotSeatOrigin, type CooperationRequestId, type CrewSize, type PlayerRole, type RoundId, type RoundPhase,
-  type ReactorEvent, type RoundOutcome, type StationIncidentKind,
+  type ReactorEvent, type RoundOutcome, type RoundSummary, type StationIncidentKind,
 } from '../../shared/src/multiplayer.ts';
 import { initialReactorReadings } from './reactor-simulation.ts';
 
@@ -36,6 +36,56 @@ export const ReactorEventState = schema({
   outcomeReason: t.string<RoundOutcome['reason']>().optional(),
 }, 'ReactorEventState');
 
+const SummaryOutcomeState = schema({
+  result: t.string<RoundOutcome['result']>(),
+  reason: t.string<RoundOutcome['reason']>(),
+}, 'SummaryOutcomeState');
+
+const SummaryResourcesState = schema({
+  temperature: t.uint8(),
+  energy: t.uint8(),
+  integrity: t.uint8(),
+}, 'SummaryResourcesState');
+
+const SummaryScoreState = schema({
+  survival: t.uint16(),
+  integrity: t.uint16(),
+  energy: t.uint16(),
+  stability: t.uint16(),
+  cooperation: t.uint16(),
+  victory: t.uint16(),
+}, 'SummaryScoreState');
+
+const SummaryCrewMemberState = schema({
+  seatId: t.string(),
+  playerId: t.string().optional(),
+  displayName: t.string(),
+  role: t.string<PlayerRole>().optional(),
+  isBot: t.boolean(),
+}, 'SummaryCrewMemberState');
+
+const RoundSummaryState = schema({
+  roundId: t.string<RoundId>(),
+  outcome: t.ref(SummaryOutcomeState),
+  elapsedTicks: t.uint16(),
+  finalResources: t.ref(SummaryResourcesState),
+  cooperationComplete: t.boolean(),
+  finalScore: t.uint16(),
+  scoreBreakdown: t.ref(SummaryScoreState),
+  crew: t.array(SummaryCrewMemberState),
+}, 'RoundSummaryState');
+
+export function createRoundSummaryState({ outcome, finalResources, scoreBreakdown, crew, ...summary }: RoundSummary) {
+  const state = new RoundSummaryState({
+    ...summary,
+    outcome: new SummaryOutcomeState(outcome),
+    finalResources: new SummaryResourcesState(finalResources),
+    scoreBreakdown: new SummaryScoreState(scoreBreakdown),
+  });
+  state.crew.push(...crew.map((seat) => new SummaryCrewMemberState(seat)));
+  return state;
+}
+
 /** Public state written by the server. Roster keys identify seats, not sessions. */
 export const SynchronizedRoomState = schema({
   crew: t.map(CrewSeatState),
@@ -61,5 +111,6 @@ export const SynchronizedRoomState = schema({
   criticalExposureTicks: t.uint16().default(0),
   reactorEvents: t.array(ReactorEventState),
   finalScore: t.uint16().optional(),
+  roundSummary: t.ref(RoundSummaryState).optional(),
 }, 'SynchronizedRoomState');
 export type SynchronizedRoomState = SchemaType<typeof SynchronizedRoomState>;

@@ -122,7 +122,7 @@ it('schedules bots on even ticks in seat order through the common dispatcher, in
 it('wins a full round with one human Engineer and one bot Operator through gameplay actions', async () => {
   const harness = await startMultiplayerHarness({});
   const decisions = vi.spyOn(botPolicy, 'decideBotAction');
-  const score = vi.spyOn(teamScore, 'calculateTeamScore');
+  const score = vi.spyOn(teamScore, 'calculateTeamScoreBreakdown');
   try {
     const host = await harness.createRoom<SynchronizedRoomState>(REACTOR_RESCUE_ROOM, {
       crewSize: 2, protocolVersion: MULTIPLAYER_PROTOCOL_VERSION,
@@ -130,10 +130,12 @@ it('wins a full round with one human Engineer and one bot Operator through gamep
     const { room, scheduled } = controlRoomClock(host);
     await ready(host, 'engineer');
     expect(room.state.finalScore).toBeUndefined();
+    expect(room.state.roundSummary).toBeUndefined();
     await sendActions(host, launch);
     const { roundId } = room.state;
     const timer = scheduled.mock.results[0]?.value;
-    if (!roundId || !timer) throw new Error('Expected an active round');
+    const advanceRound = scheduled.mock.calls[0]?.[0];
+    if (!roundId || !timer || !advanceRound) throw new Error('Expected an active round');
     const send = async (requestId: string, intent: RoundIntent) => {
       expect(await sendActions(host, { scope: 'round', roundId, requestId, intent }))
         .toEqual([expect.objectContaining({ result: 'accepted' })]);
@@ -155,6 +157,7 @@ it('wins a full round with one human Engineer and one bot Operator through gamep
     }
     expect(room.state).toMatchObject({ phase: 'active', elapsedTicks: 179 });
     expect(room.state.finalScore).toBeUndefined();
+    expect(room.state.roundSummary).toBeUndefined();
     expect(score).not.toHaveBeenCalled();
     expect(decisions).toHaveBeenCalledTimes(89);
     timer.tick(1_000);
@@ -170,17 +173,27 @@ it('wins a full round with one human Engineer and one bot Operator through gamep
       }),
       cooperationComplete: true,
     });
-    expect(outcome.finalScore).toBe(score.mock.results[0]?.value);
+    expect(outcome.finalScore).toBe(score.mock.results[0]?.value?.total);
+    expect(outcome.roundSummary?.toJSON()).toMatchObject({
+      roundId, finalScore: outcome.finalScore, cooperationComplete: true,
+      crew: [
+        { seatId: room.state.hostSeatId, displayName: 'Player 1', role: 'engineer', isBot: false },
+        { displayName: 'Bot 2', role: 'operator', isBot: true },
+      ],
+    });
     expect(timer.active).toBe(false);
     expect(outcome.coordinatedRepairRequest).toBeUndefined();
     expect(outcome.emergencyShutdownRequest).toBeUndefined();
     const finished = room.state.toJSON();
+    const summary = room.state.roundSummary;
     timer.tick(1_000);
+    advanceRound();
     expect(await sendActions(host, {
       scope: 'round', roundId, requestId: 'after-finish', intent: { kind: 'route-power' },
     })).toEqual([expect.objectContaining({ result: 'rejected', code: 'wrong-phase' })]);
     expect(score).toHaveBeenCalledTimes(1);
     expect(decisions).toHaveBeenCalledTimes(89);
+    expect(room.state.roundSummary).toBe(summary);
     expect(room.state.toJSON()).toEqual(finished);
   } finally {
     decisions.mockRestore();
@@ -636,12 +649,21 @@ it('launches one round across two clients despite duplicate and back-to-back req
 it('ends an unattended human crew at meltdown and clears pending requests and the timer', async () => {
   const harness = await startMultiplayerHarness({});
   try {
-    const host = await harness.createRoom<SynchronizedRoomState>(REACTOR_RESCUE_ROOM, twoSeats);
+    const host = await harness.createRoom<SynchronizedRoomState>(REACTOR_RESCUE_ROOM, {
+      ...twoSeats, crewSize: 3,
+    });
     const guest = await harness.joinRoom<SynchronizedRoomState>(host.roomId);
+    const departing = await harness.joinRoom<SynchronizedRoomState>(host.roomId);
     const hostClock = controlRoomClock(host);
     await ready(host, 'technician');
     await ready(guest, 'commander');
+    await ready(departing, 'operator');
     await sendActions(host, launch);
+    const crew = [...hostClock.room.state.crew.entries()].map(([seatId, seat]) => ({
+      seatId, playerId: seat.playerId, displayName: seat.displayName, role: seat.role, isBot: seat.isBot,
+    }));
+    await departing.leave();
+    await vi.waitFor(() => expect(hostClock.room.state.crew.size).toBe(2));
     const timer = hostClock.scheduled.mock.results[0]?.value;
     if (!timer) throw new Error('Expected the host round timer');
     const clear = vi.spyOn(timer, 'clear');
@@ -668,6 +690,12 @@ it('ends an unattended human crew at meltdown and clears pending requests and th
         elapsedTicks: 50, temperature: 100, energy: 20, integrity: 68, outcome: 'defeat', outcomeReason: 'meltdown',
         finalScore: 239,
       });
+      expect(ended.roundSummary?.toJSON()).toEqual({
+        roundId, elapsedTicks: 50, outcome: { result: 'defeat', reason: 'meltdown' },
+        finalResources: { temperature: 100, energy: 20, integrity: 68 }, finalScore: 239,
+        cooperationComplete: false, crew,
+        scoreBreakdown: { survival: 83, integrity: 136, energy: 20, stability: 0, cooperation: 0, victory: 0 },
+      });
       expect(ended.activeIncident).toBeUndefined();
       expect(ended.incidentExpirationTick).toBeUndefined();
       expect(ended.coordinatedRepairRequest).toBeUndefined();
@@ -686,6 +714,10 @@ it('ends an unattended human crew at meltdown and clears pending requests and th
     expect(clear).toHaveBeenCalledTimes(1);
     expect(await sendActions(host, launch)).toEqual([expect.objectContaining({ result: 'rejected', code: 'wrong-phase' })]);
     expect(hostClock.scheduled).toHaveBeenCalledTimes(1);
+    const summary = hostClock.room.state.roundSummary?.toJSON();
+    await guest.leave();
+    const remaining = await waitForRoomState(host, (state) => state.crew.size === 1);
+    expect(remaining.roundSummary?.toJSON()).toEqual(summary);
   } finally {
     await harness.close();
   }
@@ -746,11 +778,17 @@ it('wins with distinct-seat repair and ends a separate stable round without coop
     }
     expect(crew.room.state).toMatchObject({ elapsedTicks: 179, phase: 'active', cooperationComplete: true });
     expect(independent.room.state).toMatchObject({ elapsedTicks: 179, phase: 'active', cooperationComplete: false });
+    expect(independent.room.state.roundSummary).toBeUndefined();
     winningTimer.tick(1_000);
     const victory = await Promise.all([host, guest].map((client) => waitForRoomState(client, (state) =>
       state.phase === 'ended' && state.outcome === 'victory' && state.outcomeReason === 'stabilized')));
     for (const state of victory) {
       expect(state).toMatchObject({ elapsedTicks: 180, temperature: 47, energy: 59, integrity: 85, finalScore: 882 });
+      expect(state.roundSummary).toMatchObject({
+        roundId: winningRoundId, elapsedTicks: 180, outcome: { result: 'victory', reason: 'stabilized' },
+        finalResources: { temperature: 47, energy: 59, integrity: 85 }, finalScore: 882, cooperationComplete: true,
+        scoreBreakdown: { survival: 300, integrity: 170, energy: 59, stability: 53, cooperation: 100, victory: 200 },
+      });
     }
     const [hostSnapshot, guestSnapshot] = victory;
     expect(guestSnapshot?.toJSON()).toEqual(hostSnapshot?.toJSON());
@@ -775,6 +813,10 @@ it('wins with distinct-seat repair and ends a separate stable round without coop
       elapsedTicks: 180, temperature: 47, energy: 67, integrity: 75,
       outcome: 'defeat', outcomeReason: 'cooperation-incomplete', finalScore: 570,
     });
+    expect(defeat.roundSummary).toMatchObject({
+      roundId: soloRoundId, finalScore: 570, cooperationComplete: false,
+    });
+    expect(crew.room.state.roundSummary).toMatchObject({ roundId: winningRoundId, finalScore: 882 });
     expect(defeat.reactorEvents.some((event) => event.requestType === 'coordinated-repair')).toBe(false);
     expect(defeat.reactorEvents.at(-1)).toMatchObject({ kind: 'round-ended', outcomeReason: 'cooperation-incomplete' });
   } finally {

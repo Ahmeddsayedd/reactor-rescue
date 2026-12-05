@@ -200,22 +200,82 @@ h1 span {
   font-size: 0.875rem;
 }
 
+.crew-panel {
+  width: min(100%, 32rem);
+}
+
+.crew-panel-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.35rem 1rem;
+  margin-bottom: 0.65rem;
+}
+
+.crew-panel-heading h2 {
+  margin: 0;
+  font-size: 1.15rem;
+}
+
+.crew-panel-heading p,
+.crew-seat-role,
+.crew-seat-vacant {
+  color: #b7c8da;
+  font-size: 0.875rem;
+}
+
 .crew-roster {
   display: grid;
-  gap: 0.4rem;
-  width: min(100%, 28rem);
+  gap: 0.5rem;
   margin: 0;
   padding: 0;
   list-style: none;
 }
 
-.crew-roster li {
-  display: flex;
-  justify-content: space-between;
-  gap: 1rem;
-  padding: 0.4rem 0.6rem;
+.crew-seat {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0.5rem 1rem;
+  padding: 0.65rem 0.8rem;
+  border: 1px solid #33525d;
+  border-radius: 0.5rem;
   background: #151e2b;
+}
+
+.crew-seat-identity {
+  display: grid;
+  gap: 0.25rem;
+  min-width: 0;
   overflow-wrap: anywhere;
+}
+
+.crew-seat-name,
+.crew-seat-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.crew-seat-status {
+  max-width: 15rem;
+  justify-content: flex-end;
+}
+
+.crew-seat-tag {
+  padding: 0.18rem 0.42rem;
+  border-radius: 0.3rem;
+  color: #d3deec;
+  background: #243444;
+  font-size: 0.75rem;
+  line-height: 1.4;
+}
+
+.crew-seat-marker {
+  color: #b5f6e8;
+  background: #22474b;
 }
 
 .crew-roster .crew-roster-local {
@@ -223,8 +283,10 @@ h1 span {
   box-shadow: inset 2px 0 var(--signal);
 }
 
-.crew-roster li span:last-child {
-  color: #afbed0;
+.crew-seat-vacant {
+  padding: 0.65rem 0.8rem;
+  border: 1px dashed #48616c;
+  border-radius: 0.5rem;
 }
 
 .lobby-options {
@@ -317,11 +379,17 @@ h1 span {
 }
 
 @media (max-width: 460px) {
-  .room-field-actions {
+  .room-field-actions,
+  .crew-seat {
     grid-template-columns: minmax(0, 1fr);
   }
 
   .room-field-actions button {
     justify-self: start;
+  }
+
+  .crew-seat-status {
+    max-width: none;
+    justify-content: flex-start;
   }
 }

@@ -13,7 +13,7 @@ import { validateDisplayName } from './display-name.ts';
 import { recordReactorEvent, recordReactorTransitions } from './reactor-events.ts';
 import {
   advanceReactorTick, armEmergencyShutdown, confirmCoordinatedRepair, confirmEmergencyShutdown,
-  coolReactor, evaluateRoundOutcome, initializeReactorSimulation, repairReactor,
+  coolReactor, evaluateRoundOutcome, initialReactorReadings, initializeReactorSimulation, repairReactor,
   requestCoordinatedRepair, routeReactorPower,
 } from './reactor-simulation.ts';
 import type { RoomCodes } from './room-codes.ts';
@@ -200,6 +200,10 @@ export class ReactorRescueRoom extends Room<{ state: SynchronizedRoomState }> {
     if (!isRecord(intent) || !Object.keys(message).every((key) => key === 'scope' || key === 'requestId' || key === 'intent')) {
       return 'invalid-payload';
     }
+    if (intent.kind === 'replay') {
+      if (Object.keys(intent).length !== 2 || !isActionId(intent.roundId)) return 'invalid-payload';
+      return this.#replayRound(client, intent.roundId);
+    }
     if (this.state.phase !== 'lobby') return 'wrong-phase';
     const seatId = this.#seatsBySession.get(client.sessionId);
     const seat = seatId && this.state.crew.get(seatId);
@@ -302,24 +306,51 @@ export class ReactorRescueRoom extends Room<{ state: SynchronizedRoomState }> {
     this.#simulation = simulation;
     this.#roundCrew = captureRoundCrew(crew);
     this.#roundSummary = undefined;
-    this.state.roundId = randomUUID();
-    Object.assign(this.state, simulation.readings);
+    this.state.roundSummary = undefined;
+    const roundId = randomUUID();
+    this.state.roundId = roundId;
+    this.#resetRoundTelemetry();
+    recordReactorEvent(this.state, simulation.readings.elapsedTicks, { kind: 'round-started' });
+    this.state.lobbyReady = false;
+    this.state.phase = 'active';
+    this.#roundTimer = this.clock.setInterval(() => this.#advanceRound(roundId), 1_000);
+  }
+
+  #replayRound(client: Client, roundId: string): ActionRejectionCode | undefined {
+    if (!this.isHost(client)) return 'host-required';
+    if (this.state.phase !== 'ended') return 'wrong-phase';
+    if (roundId !== this.state.roundId) return 'wrong-round';
+
+    this.#stopRoundTimer();
+    this.#simulation = undefined;
+    this.#roundCrew = [];
+    for (const [seatId, seat] of this.state.crew) {
+      if (seat.botOrigin === 'launch-fill') this.state.crew.delete(seatId);
+      else if (!seat.isBot) seat.ready = false;
+    }
+    this.state.roundId = undefined;
+    this.#resetRoundTelemetry();
+    this.state.lobbyReady = false;
+    this.state.phase = 'lobby';
+  }
+
+  #resetRoundTelemetry() {
+    Object.assign(this.state, initialReactorReadings);
     this.state.activeIncident = undefined;
     this.state.incidentExpirationTick = undefined;
     this.state.outcome = undefined;
     this.state.outcomeReason = undefined;
     this.state.finalScore = undefined;
-    this.state.roundSummary = undefined;
-    this.state.criticalExposureTicks = simulation.criticalExposureTicks;
+    this.state.criticalExposureTicks = 0;
+    this.state.cooperationComplete = false;
+    this.state.coordinatedRepairRequest = undefined;
+    this.state.emergencyShutdownUsed = false;
+    this.state.emergencyShutdownRequest = undefined;
     this.state.reactorEvents.clear();
-    recordReactorEvent(this.state, simulation.readings.elapsedTicks, { kind: 'round-started' });
-    this.#publishCooperation(simulation);
-    this.state.lobbyReady = false;
-    this.state.phase = 'active';
-    this.#roundTimer = this.clock.setInterval(() => this.#advanceRound(), 1_000);
   }
 
-  #advanceRound() {
+  #advanceRound(roundId: string) {
+    if (roundId !== this.state.roundId) return;
     const simulation = this.#simulation;
     if (!simulation || !this.#roundTimer || this.state.phase !== 'active') {
       this.#stopRoundTimer();

@@ -55,6 +55,7 @@ export function InviteControls({ page }: { page: URL }) {
   if (snapshot.status === 'connected') {
     const state = snapshot.state;
     const code = state?.roomCode;
+    const endedRoundId = state?.phase === 'ended' ? state.roundId : undefined;
     const acknowledgement = snapshot.lastActionAcknowledgement;
     const rejection = acknowledgement?.result === 'rejected' && acknowledgement.requestId === lobbyRequestId
       ? acknowledgement.code : undefined;
@@ -98,7 +99,11 @@ export function InviteControls({ page }: { page: URL }) {
         Round in progress. The lobby is closed to new players. Time remaining:{' '}
         {state.durationTicks - state.elapsedTicks} seconds
       </p>}
-      {state?.phase === 'ended' && <p role="status">Round ended.</p>}
+      {state?.phase === 'ended' && <>
+        <p role="status">Round ended.</p>
+        {!hostBlock && endedRoundId && <button type="button"
+          onClick={() => sendLobbyIntent({ kind: 'replay', roundId: endedRoundId })}>Return to lobby</button>}
+      </>}
       {rejection && <p role="alert">{rejection === 'role-unavailable'
         ? 'That specialty was taken. Choose another.'
         : rejection === 'role-required'

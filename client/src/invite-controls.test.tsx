@@ -1,6 +1,8 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, expect, it, vi } from 'vitest';
 import { CrewSeatState, SynchronizedRoomState } from '../../server/src/room-state.ts';
+import { startMultiplayerHarness } from '../../server/test/multiplayer-harness.ts';
+import type { ActionRejectionCode, LobbyIntent } from '../../shared/src/multiplayer.ts';
 import { connectionProblem } from './connection-errors.ts';
 import { InviteControls } from './invite-controls.tsx';
 import * as roomConnection from './room-connection.ts';
@@ -167,4 +169,104 @@ it('shows identity and code after a round without offering lobby-only editing or
   expect(markup).not.toContain('Copy invite link');
   expect(markup).not.toContain('Save name');
   expect(markup).toContain('Return to lobby');
+});
+
+it('describes all specialties and marks the local selection and unavailable roles', () => {
+  const markup = renderEntry('/', {
+    status: 'connected', roomId: 'room', seatId: 'host-seat', state: connectedRoom(),
+  });
+  expect(markup).toContain('Cooling lowers reactor temperature by 12.');
+  expect(markup).toContain('Power routing restores 20 energy.');
+  expect(markup).toContain('System repair restores 14 integrity.');
+  expect(markup).toContain('10 ticks to confirm your coordinated repair requests and 9 to confirm emergency shutdown requests.');
+  expect(markup).toMatch(/aria-labelledby="specialty-engineer"[^>]*aria-pressed="true"[^>]*disabled=""/);
+  expect(markup).toContain('id="availability-engineer">Your specialty');
+  expect(markup).toMatch(/aria-labelledby="specialty-operator"[^>]*aria-pressed="false"[^>]*disabled=""/);
+  expect(markup).toContain('id="availability-operator">Taken by Alex');
+  expect(markup).toMatch(/aria-labelledby="specialty-technician"[^>]*aria-pressed="false">/);
+  expect(markup).toContain('id="availability-technician">Available');
+});
+
+it('reflects synchronized bot ownership, readiness and a successful host launch', async () => {
+  const harness = await startMultiplayerHarness({});
+  const host = roomConnection.createRoomConnection(harness.origin);
+  const guest = roomConnection.createRoomConnection(harness.origin);
+  let actionIndex = 0;
+  async function act(connection: typeof host, intent: LobbyIntent, rejection?: ActionRejectionCode) {
+    const requestId = `lobby-test-${++actionIndex}`;
+    expect(connection.sendAction({ requestId, scope: 'lobby', intent })).toBe(true);
+    await vi.waitFor(() => expect(connection.getSnapshot()).toMatchObject({
+      lastActionAcknowledgement: rejection
+        ? { requestId, result: 'rejected', code: rejection }
+        : { requestId, result: 'accepted' },
+    }));
+  }
+  try {
+    expect(await host.create(3)).toBe(true);
+    await vi.waitFor(() => expect(host.getSnapshot()).toMatchObject({ state: { roomCode: expect.any(String) } }));
+    const initial = host.getSnapshot();
+    if (initial.status !== 'connected' || !initial.state?.roomCode) throw new Error('Expected an invite');
+    expect(await guest.joinByCode(initial.state.roomCode)).toBe(true);
+    await vi.waitFor(() => {
+      expect(host.getSnapshot()).toMatchObject({ seatId: expect.any(String), state: { orderedSeatIds: expect.any(Array) } });
+      expect(guest.getSnapshot()).toMatchObject({ seatId: expect.any(String) });
+      expect(renderEntry('/', host.getSnapshot())).toContain('2 of 3 seats occupied');
+    });
+
+    let markup = renderEntry('/', host.getSnapshot());
+    expect(markup).toContain('Each human player must choose a specialty.');
+    expect(markup).toMatch(/aria-describedby="ready-requirement"[^>]*>Ready<\/button>/);
+    expect(markup).toMatch(/aria-describedby="launch-status" disabled="">Start round/);
+    await act(host, { kind: 'add-bot' });
+    await vi.waitFor(() => {
+      const hostView = renderEntry('/', host.getSnapshot());
+      const guestView = renderEntry('/', guest.getSnapshot());
+      expect(hostView).toContain('aria-label="Remove Bot 3"');
+      expect(hostView).toMatch(/disabled="">Add bot<\/button>/);
+      expect(guestView).toContain('3 of 3 seats occupied');
+      expect(guestView).toContain('id="availability-engineer">Taken by Bot 3');
+      expect(guestView).not.toContain('aria-label="Remove Bot 3"');
+      expect(guestView).not.toContain('>Add bot</button>');
+      expect(guestView).not.toContain('>Start round</button>');
+      expect(guestView).toContain('Only the host can add or remove bots and start the round.');
+    });
+
+    await act(host, { kind: 'select-role', role: 'operator' });
+    await act(guest, { kind: 'select-role', role: 'technician' });
+    await act(guest, { kind: 'set-ready', ready: true });
+    await vi.waitFor(() => {
+      markup = renderEntry('/', host.getSnapshot());
+      expect(markup).toContain('1 of 2 human players ready.');
+      expect(markup).toMatch(/aria-describedby="launch-status" disabled="">Start round/);
+    });
+    await act(guest, { kind: 'select-role', role: 'commander' });
+    await vi.waitFor(() => {
+      expect(renderEntry('/', host.getSnapshot())).toContain('0 of 2 human players ready.');
+      expect(renderEntry('/', guest.getSnapshot())).toMatch(/aria-pressed="true" disabled="">Not ready<\/button>/);
+    });
+    await act(host, { kind: 'set-ready', ready: true });
+    await act(guest, { kind: 'set-ready', ready: true });
+    await act(guest, { kind: 'launch-round' }, 'host-required');
+    await vi.waitFor(() => {
+      expect(renderEntry('/', host.getSnapshot())).toMatch(/aria-describedby="launch-status">Start round/);
+      expect(renderEntry('/', guest.getSnapshot())).toContain('All human players are ready.');
+    });
+
+    await act(host, { kind: 'launch-round' });
+    await vi.waitFor(() => {
+      const launched = host.getSnapshot();
+      expect(launched).toMatchObject({ state: { phase: 'active', roundId: expect.any(String) } });
+      if (launched.status !== 'connected') throw new Error('Expected the host to remain connected');
+      for (const connection of [host, guest]) {
+        expect(connection.getSnapshot()).toMatchObject({ state: { phase: 'active', roundId: launched.state?.roundId } });
+        const active = renderEntry('/', connection.getSnapshot());
+        expect(active).toContain('Round in progress.');
+        expect(active).not.toContain('>Start round</button>');
+        expect(active).toContain('>Bot 3</strong>');
+      }
+    });
+  } finally {
+    await Promise.all([host.leave(), guest.leave()]);
+    await harness.close();
+  }
 });

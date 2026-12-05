@@ -289,14 +289,104 @@ h1 span {
   border-radius: 0.5rem;
 }
 
-.lobby-options {
+.lobby-preparation {
+  display: grid;
+  width: min(100%, 32rem);
+  gap: 0.75rem;
+}
+
+.lobby-control-panel {
+  display: grid;
+  min-width: 0;
+  gap: 0.65rem;
+  padding: clamp(0.75rem, 2vw, 1rem);
+  border: 1px solid #33525d;
+  border-radius: 0.65rem;
+  background: #101924;
+}
+
+.lobby-control-panel h2 {
+  margin: 0;
+  font-size: 1.1rem;
+}
+
+.lobby-control-panel p,
+.lobby-preparation > p {
+  color: #c4d2e0;
+  font-size: 0.875rem;
+  line-height: 1.5;
+}
+
+.lobby-role-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr));
+  gap: 0.5rem;
+}
+
+.lobby-role-grid .lobby-role-choice {
+  display: grid;
+  grid-template-rows: auto 1fr auto;
+  justify-items: start;
+  gap: 0.35rem;
+  min-width: 0;
+  min-height: 44px;
+  padding: 0.65rem;
+  color: #edf4ff;
+  background: #152431;
+  text-align: start;
+}
+
+.lobby-role-choice:enabled:hover,
+.lobby-role-choice[aria-pressed="true"] {
+  border-color: var(--signal);
+  background: #19333a;
+}
+
+.lobby-role-grid .lobby-role-choice:disabled {
+  opacity: 1;
+  cursor: default;
+}
+
+.lobby-role-bonus,
+.lobby-role-availability {
+  color: #c4d2e0;
+  font-size: 0.825rem;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.lobby-role-bonus {
+  font-weight: 400;
+}
+
+.lobby-role-choice[aria-pressed="true"] .lobby-role-availability {
+  color: var(--signal);
+}
+
+.lobby-control-actions {
   display: flex;
   flex-wrap: wrap;
   gap: 0.5rem;
 }
 
-.invite-controls .lobby-options button:disabled {
+.lobby-control-actions button {
+  min-height: 44px;
+}
+
+.invite-controls .lobby-control-actions :is(.lobby-secondary, button[aria-pressed="false"]) {
+  color: var(--signal);
+  background: #10232b;
+}
+
+.invite-controls .lobby-control-actions button:disabled {
   cursor: default;
+}
+
+.lobby-preparation .lobby-control-error {
+  padding: 0.55rem 0.75rem;
+  border-inline-start: 2px solid #ff9f91;
+  color: #ffe0d7;
+  background: #2b2029;
 }
 
 .invite-controls p {

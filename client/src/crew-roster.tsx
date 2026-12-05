@@ -9,9 +9,10 @@ type CrewRosterProps = {
   room: Pick<RoomSnapshot, 'crew' | 'orderedSeatIds' | 'crewSize' | 'hostSeatId' | 'phase'>;
   localSeatId?: string;
   onRemoveBot?: (seatId: string) => void;
+  botControlsDisabled?: boolean;
 };
 
-export function CrewRoster({ room, localSeatId, onRemoveBot }: CrewRosterProps) {
+export function CrewRoster({ room, localSeatId, onRemoveBot, botControlsDisabled }: CrewRosterProps) {
   const { crew, crewSize, hostSeatId, orderedSeatIds, phase } = room;
   const seats = orderedSeatIds.flatMap((id) => {
     const seat = crew[id];
@@ -40,7 +41,7 @@ export function CrewRoster({ room, localSeatId, onRemoveBot }: CrewRosterProps) 
             <span className="crew-seat-tag">{seat.isBot ? 'Bot' : 'Human'}</span>
             <span className="crew-seat-tag">{seat.isBot ? 'Server-controlled' : seat.connected ? 'Connected' : 'Disconnected'}</span>
             <span className="crew-seat-tag">{seat.ready ? 'Ready' : 'Not ready'}</span>
-            {seat.isBot && onRemoveBot && <button type="button" aria-label={`Remove ${seat.displayName}`}
+            {seat.isBot && onRemoveBot && <button type="button" aria-label={`Remove ${seat.displayName}`} disabled={botControlsDisabled}
               onClick={() => onRemoveBot(id)}>Remove</button>}
           </div>
         </li>;

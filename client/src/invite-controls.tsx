@@ -1,9 +1,10 @@
 import { useRef, useState, type FormEvent } from 'react';
-import { DEFAULT_CREW_SIZE, PLAYER_ROLES, type CrewSize, type LobbyIntent } from '../../shared/src/multiplayer.ts';
+import { DEFAULT_CREW_SIZE, type CrewSize, type LobbyIntent } from '../../shared/src/multiplayer.ts';
 import { normalizeRoomCode } from '../../shared/src/room-code.ts';
 import { connectionProblem } from './connection-errors.ts';
-import { CrewRoster, roleLabels } from './crew-roster.tsx';
+import { CrewRoster } from './crew-roster.tsx';
 import { createInviteLink, readInviteLink } from './invite-link.ts';
+import { LobbyControls } from './lobby-controls.tsx';
 import { createRoomConnection, useRoomConnection } from './room-connection.ts';
 import { DisplayNameForm, ShareInvite } from './room-identity.tsx';
 
@@ -18,13 +19,13 @@ export function InviteControls({ page }: { page: URL }) {
   const [roomCodeInput, setRoomCodeInput] = useState('');
   const [invalidCode, setInvalidCode] = useState(false);
   const nextLobbyRequest = useRef(0);
-  const [lobbyRequestId, setLobbyRequestId] = useState<string>();
+  const [replayRequestId, setReplayRequestId] = useState<string>();
   const snapshot = useRoomConnection(connection);
 
   function sendLobbyIntent(intent: LobbyIntent) {
     const requestId = `lobby-${++nextLobbyRequest.current}`;
     if (connection.sendAction({ scope: 'lobby', requestId, intent })) {
-      if (intent.kind !== 'set-display-name') setLobbyRequestId(requestId);
+      if (intent.kind === 'replay') setReplayRequestId(requestId);
       return requestId;
     }
   }
@@ -42,10 +43,9 @@ export function InviteControls({ page }: { page: URL }) {
     const localSeat = snapshot.seatId ? state?.crew[snapshot.seatId] : undefined;
     const endedRoundId = state?.phase === 'ended' ? state.roundId : undefined;
     const acknowledgement = snapshot.lastActionAcknowledgement;
-    const rejection = acknowledgement?.result === 'rejected' && acknowledgement.requestId === lobbyRequestId
+    const rejection = state?.phase === 'ended' && acknowledgement?.result === 'rejected' && acknowledgement.requestId === replayRequestId
       ? acknowledgement.code : undefined;
-    const hostBlock = !localSeat ? 'Waiting to confirm your seat.'
-      : snapshot.seatId !== state?.hostSeatId ? 'Only the host can start the round.' : undefined;
+    const isHost = !!localSeat?.connected && snapshot.seatId === state?.hostSeatId;
     return <div className="invite-controls">
       <p className="crew-local-identity" role="status">
         {localSeat ? <>You are <strong>{localSeat.displayName}</strong></> : 'Connected. Waiting to confirm your seat.'}
@@ -55,45 +55,21 @@ export function InviteControls({ page }: { page: URL }) {
         : <p role="status">Waiting for the room code.</p>}
       {localSeat && state?.phase === 'lobby' && <DisplayNameForm key={snapshot.seatId} displayName={localSeat.displayName}
         acknowledgement={acknowledgement} onSave={(displayName) => sendLobbyIntent({ kind: 'set-display-name', displayName })} />}
-      {state && <CrewRoster room={state} localSeatId={snapshot.seatId}
-        onRemoveBot={state.phase === 'lobby' && !hostBlock
-          ? (botSeatId) => sendLobbyIntent({ kind: 'remove-bot', botSeatId }) : undefined} />}
-      {state?.phase === 'lobby' && state.orderedSeatIds.length > 0 && <>
-        {!hostBlock && <button type="button" disabled={state.orderedSeatIds.length >= state.crewSize}
-          onClick={() => sendLobbyIntent({ kind: 'add-bot' })}>Add bot</button>}
-        <div className="lobby-options" role="group" aria-label="Choose a specialty">
-          {PLAYER_ROLES.map((role) => <button key={role} type="button"
-            disabled={Object.values(state.crew).some((seat) => seat.role === role)}
-            onClick={() => sendLobbyIntent({ kind: 'select-role', role })}>{roleLabels[role]}</button>)}
-        </div>
-        <div className="lobby-options" role="group" aria-label="Your readiness">
-          <button type="button" onClick={() => sendLobbyIntent({ kind: 'set-ready', ready: true })}>Mark ready</button>
-          <button type="button" onClick={() => sendLobbyIntent({ kind: 'set-ready', ready: false })}>Mark not ready</button>
-        </div>
-        <p id="launch-status" role="status">
-          {state.lobbyReady ? 'All human players are ready.' : 'Waiting for all human players to choose a specialty and mark ready.'}
-          {hostBlock && ` ${hostBlock}`}
-        </p>
-        <button type="button" aria-describedby="launch-status" disabled={!!hostBlock || !state.lobbyReady}
-          onClick={() => sendLobbyIntent({ kind: 'launch-round' })}>Start Round</button>
-      </>}
+      {state?.phase === 'lobby' ? <LobbyControls room={state} localSeatId={snapshot.seatId}
+        connection={connection} onAction={sendLobbyIntent} />
+        : state && <CrewRoster room={state} localSeatId={snapshot.seatId} />}
       {state?.phase === 'active' && <p>
         Round in progress. The lobby is closed to new players. Time remaining:{' '}
         {state.durationTicks - state.elapsedTicks} seconds
       </p>}
       {state?.phase === 'ended' && <>
         <p role="status">Round ended.</p>
-        {!hostBlock && endedRoundId && <button type="button"
+        {isHost && endedRoundId && <button type="button"
           onClick={() => sendLobbyIntent({ kind: 'replay', roundId: endedRoundId })}>Return to lobby</button>}
       </>}
-      {rejection && <p role="alert">{rejection === 'role-unavailable'
-        ? 'That specialty was taken. Choose another.'
-        : rejection === 'role-required'
-          ? 'Choose a specialty before marking yourself ready.'
-          : rejection === 'host-required' ? 'Only the host can make that change.'
-            : rejection === 'room-full' ? 'All crew seats are occupied or reserved.'
-            : rejection === 'lobby-not-ready' ? 'Every human player must choose a specialty and mark ready.'
-              : 'Could not update your lobby settings. Try again in the lobby.'}</p>}
+      {rejection && <p role="alert">{rejection === 'host-required'
+        ? 'Only the current host can return the crew to the lobby.'
+        : 'Could not return this round to the lobby.'}</p>}
       <button type="button" onClick={() => void connection.leave()}>Leave room</button>
     </div>;
   }

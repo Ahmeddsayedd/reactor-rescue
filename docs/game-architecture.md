@@ -126,11 +126,13 @@ Round acknowledgements go only to the originating client and echo the request ID
    - At tick 180, victory requires temperature at most 65, energy at least 20, integrity at least 60, and completed cooperation. If any resource fails, record an unstable-reactor defeat. If all three pass but cooperation is incomplete, record a cooperation defeat.
 4. Publish the resulting state. Once terminal, reject gameplay input and clear pending cooperative requests, the active incident, and any queued future actions. The same initial state, ordered intents, and tick sequence give the same result. Use explicit ticks in tests and keep clock and transport outside rule transitions.
 
-## Bot cooling decisions
+## Bot cooling and power routing decisions
 
-During an active round, the server can evaluate a bot seat against the current simulation. Below temperature 60 the bot idles. From 60 through 79 cooling has normal priority, and from 80 onward it is urgent. Cooling requires at least 6 energy and an expired or absent seat cooling cooldown. The decision reports the expected reduction using the seat's assigned specialty, 12 for an Engineer and 10 for any other specialty.
+During an active round, the server can evaluate a bot seat against the current simulation. Cooling is a candidate from temperature 60. It has normal priority through 79 and becomes urgent at 80. Cooling requires at least 6 energy and an expired or absent seat cooling cooldown. The decision reports the expected reduction using the seat's assigned specialty, 12 for an Engineer and 10 for any other specialty.
 
-The same snapshot, seat ID, and caller-supplied request ID produce the same decision. Priority and expected reduction stay in the decision, while the action uses the ordinary round request with a `cool` intent. A future scheduler passes that request and the server-owned bot seat to the common dispatcher, which revalidates against live state and handles request retries. Accepted cooling spends 6 energy and starts the usual four-tick seat cooldown. Scheduling, power routing, and repair priorities are future work.
+The bot considers routing at energy 45 or lower and treats energy 20 or lower as urgent. Routing is a candidate only when the seat's routing cooldown has expired or is absent and the temperature after the 1-point heat penalty would be strictly below 80. The decision reports the expected energy recovery, 20 for an Operator and 18 for other specialties. The policy chooses urgent cooling first, followed by urgent safe routing, normal cooling, and normal safe routing. If routing would be unsafe, the bot requests eligible cooling or idles.
+
+The same snapshot, seat ID, and caller-supplied request ID produce the same decision. Priority and expected effects stay in the decision, while the action uses the ordinary round request with a `cool` or `route-power` intent. A future scheduler passes that request and the server-owned bot seat to the common dispatcher, which revalidates gameplay rules against live state and handles request retries. Accepted cooling spends 6 energy and starts a four-tick seat cooldown. Accepted routing has no energy cost and starts a six-tick seat cooldown. The bot's reserve and heat thresholds apply at decision time. Scheduling and repair priorities are future work.
 
 ## Live reactor telemetry and events
 

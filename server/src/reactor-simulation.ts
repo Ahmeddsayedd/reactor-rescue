@@ -134,9 +134,9 @@ export function trySpendReactorEnergy(simulation: ReturnType<typeof initializeRe
   return true;
 }
 
-type CoolingState = Pick<ReturnType<typeof initializeReactorSimulation>, 'readings' | 'cooldownsBySeat'>;
+export type ReactorActionState = Pick<ReturnType<typeof initializeReactorSimulation>, 'readings' | 'cooldownsBySeat'>;
 
-export function getCoolingRejection({ readings, cooldownsBySeat }: CoolingState, seatId: string) {
+export function getCoolingRejection({ readings, cooldownsBySeat }: ReactorActionState, seatId: string) {
   if (readings.elapsedTicks < (cooldownsBySeat.get(seatId)?.get('cool') ?? 0)) return 'on-cooldown';
   if (readings.energy < COOLING_COST) return 'insufficient-energy';
 }
@@ -160,19 +160,30 @@ export function coolReactor(
   cooldownsBySeat.set(seatId, seatCooldowns);
 }
 
+export function getPowerRoutingRejection({ readings, cooldownsBySeat }: ReactorActionState, seatId: string) {
+  if (readings.elapsedTicks < (cooldownsBySeat.get(seatId)?.get('route-power') ?? 0)) return 'on-cooldown';
+}
+
+export function getPowerRoutingRecovery(role: PlayerRole) {
+  return role === 'operator' ? OPERATOR_ROUTING_RECOVERY : ROUTING_RECOVERY;
+}
+
+export function getPowerRoutingTemperature(temperature: number) {
+  return Math.min(100, temperature + ROUTING_HEAT);
+}
+
 export function routeReactorPower(
   simulation: ReturnType<typeof initializeReactorSimulation>,
   seatId: string,
   role: PlayerRole,
 ) {
   const { readings, cooldownsBySeat } = simulation;
-  const cooldowns = cooldownsBySeat.get(seatId);
-  if (readings.elapsedTicks < (cooldowns?.get('route-power') ?? 0)) return 'on-cooldown';
+  const rejection = getPowerRoutingRejection(simulation, seatId);
+  if (rejection) return rejection;
 
-  const recovery = role === 'operator' ? OPERATOR_ROUTING_RECOVERY : ROUTING_RECOVERY;
-  readings.energy = Math.min(100, readings.energy + recovery);
-  readings.temperature = Math.min(100, readings.temperature + ROUTING_HEAT);
-  const seatCooldowns = cooldowns ?? new Map<RoundAction['intent']['kind'], number>();
+  readings.energy = Math.min(100, readings.energy + getPowerRoutingRecovery(role));
+  readings.temperature = getPowerRoutingTemperature(readings.temperature);
+  const seatCooldowns = cooldownsBySeat.get(seatId) ?? new Map<RoundAction['intent']['kind'], number>();
   seatCooldowns.set('route-power', readings.elapsedTicks + ROUTING_COOLDOWN_TICKS);
   cooldownsBySeat.set(seatId, seatCooldowns);
 }

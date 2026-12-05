@@ -9,8 +9,10 @@ import {
 } from '../../shared/src/multiplayer.ts';
 import { startMultiplayerHarness, waitForRoomState } from '../test/multiplayer-harness.ts';
 import { reactorScenario, type ReactorScenarioOptions, type ReactorScenarioStep } from '../test/reactor-scenario.ts';
+import * as botPolicy from './bot-decision.ts';
 import { ReactorRescueRoom } from './reactor-rescue-room.ts';
 import type { SynchronizedRoomState } from './room-state.ts';
+import * as roundActions from './round-action-dispatcher.ts';
 
 type ClientRoom = Room<unknown, SynchronizedRoomState>;
 
@@ -30,11 +32,148 @@ async function sendActions(client: ClientRoom, ...actions: TestAction[]) {
 }
 
 const launch = { requestId: 'launch', intent: { kind: 'launch-round' } };
+const twoSeats = { crewSize: 2, protocolVersion: MULTIPLAYER_PROTOCOL_VERSION } as const;
+
+it('schedules bots on even ticks in seat order through the common dispatcher, independently per room', async () => {
+  const harness = await startMultiplayerHarness({});
+  const decisions = vi.spyOn(botPolicy, 'decideBotAction');
+  const dispatch = vi.spyOn(roundActions, 'dispatchRoundAction');
+  try {
+    const host = await harness.createRoom<SynchronizedRoomState>(REACTOR_RESCUE_ROOM, {
+      crewSize: 3, protocolVersion: MULTIPLAYER_PROTOCOL_VERSION,
+    });
+    const other = await harness.createRoom<SynchronizedRoomState>(REACTOR_RESCUE_ROOM, {
+      crewSize: 2, protocolVersion: MULTIPLAYER_PROTOCOL_VERSION,
+    });
+    const crew = controlRoomClock(host);
+    const independent = controlRoomClock(other);
+    await ready(host, 'engineer');
+    await ready(other, 'engineer');
+    expect(await sendActions(host, { requestId: 'add', intent: { kind: 'add-bot' } }))
+      .toEqual([expect.objectContaining({ result: 'accepted' })]);
+    expect(crew.scheduled).not.toHaveBeenCalled();
+    expect(decisions).not.toHaveBeenCalled();
+    await sendActions(host, launch);
+    await sendActions(other, launch);
+    const timer = crew.scheduled.mock.results[0]?.value;
+    const otherTimer = independent.scheduled.mock.results[0]?.value;
+    if (!timer || !otherTimer) throw new Error('Expected round timers');
+    expect(crew.scheduled).toHaveBeenCalledTimes(1);
+    expect(independent.scheduled).toHaveBeenCalledTimes(1);
+    const { roundId } = crew.room.state;
+    const bots = [...crew.room.state.crew.entries()].filter(([, seat]) => seat.isBot).map(([id]) => id);
+    expect(bots).toHaveLength(2);
+    timer.tick(1_000);
+    expect(decisions).not.toHaveBeenCalled();
+    timer.tick(1_000);
+    expect(decisions.mock.calls.map(([, , seatId, requestId]) => [seatId, requestId])).toEqual(
+      bots.map((seatId) => [seatId, `bot:${roundId}:${seatId}:2`]),
+    );
+    expect(dispatch.mock.calls.map(([, source, action]) => [source, action])).toEqual([
+      [{ kind: 'bot', seatId: bots[0] }, {
+        scope: 'round', roundId, requestId: `bot:${roundId}:${bots[0]}:2`,
+        intent: { kind: 'request-coordinated-repair' },
+      }],
+      [{ kind: 'bot', seatId: bots[1] }, {
+        scope: 'round', roundId, requestId: `bot:${roundId}:${bots[1]}:2`,
+        intent: { kind: 'confirm-coordinated-repair', cooperationRequestId: `${roundId}:2` },
+      }],
+    ]);
+    expect(await waitForRoomState(host, (state) => state.cooperationComplete)).toMatchObject({
+      elapsedTicks: 2, temperature: 42, energy: 60, integrity: 100,
+    });
+    expect(independent.room.state).toMatchObject({ elapsedTicks: 0, energy: 70, cooperationComplete: false });
+    timer.tick(1_000);
+    expect(decisions).toHaveBeenCalledTimes(2);
+    timer.tick(1_000);
+    expect(decisions).toHaveBeenCalledTimes(4);
+    expect(dispatch).toHaveBeenCalledTimes(2);
+    decisions.mockReturnValueOnce({
+      priority: 'normal',
+      action: { scope: 'round', roundId: 'stale-round', requestId: 'stale-bot-action', intent: { kind: 'route-power' } },
+    });
+    timer.tick(1_000);
+    timer.tick(1_000);
+    expect(decisions).toHaveBeenCalledTimes(6);
+    expect(dispatch).toHaveBeenCalledTimes(3);
+    expect(dispatch.mock.lastCall?.[1]).toEqual({ kind: 'bot', seatId: bots[0] });
+    expect(dispatch.mock.results.at(-1)?.value).toBe('wrong-round');
+    expect(crew.room.state).toMatchObject({ elapsedTicks: 6, temperature: 46, energy: 56 });
+    otherTimer.tick(1_000);
+    otherTimer.tick(1_000);
+    expect(independent.room.state.coordinatedRepairRequest).toMatchObject({ id: `${independent.room.state.roundId}:2` });
+    expect(crew.room.state.coordinatedRepairRequest).toBeUndefined();
+    expect(decisions.mock.lastCall?.[3]).toBe(
+      `bot:${independent.room.state.roundId}:${decisions.mock.lastCall?.[2]}:2`,
+    );
+    await other.leave();
+    await vi.waitFor(() => expect(otherTimer.active).toBe(false));
+    const decisionCount = decisions.mock.calls.length;
+    otherTimer.tick(1_000);
+    expect(decisions).toHaveBeenCalledTimes(decisionCount);
+  } finally {
+    decisions.mockRestore();
+    dispatch.mockRestore();
+    await harness.close();
+  }
+}, 10_000);
+
+it('wins a full round with one human Engineer and one bot Operator through gameplay actions', async () => {
+  const harness = await startMultiplayerHarness({});
+  const decisions = vi.spyOn(botPolicy, 'decideBotAction');
+  try {
+    const host = await harness.createRoom<SynchronizedRoomState>(REACTOR_RESCUE_ROOM, {
+      crewSize: 2, protocolVersion: MULTIPLAYER_PROTOCOL_VERSION,
+    });
+    const { room, scheduled } = controlRoomClock(host);
+    await ready(host, 'engineer');
+    await sendActions(host, launch);
+    const { roundId } = room.state;
+    const timer = scheduled.mock.results[0]?.value;
+    if (!roundId || !timer) throw new Error('Expected an active round');
+    const send = async (requestId: string, intent: RoundIntent) => {
+      expect(await sendActions(host, { scope: 'round', roundId, requestId, intent }))
+        .toEqual([expect.objectContaining({ result: 'accepted' })]);
+    };
+    timer.tick(1_000);
+    await send('cooperate', { kind: 'request-coordinated-repair' });
+    timer.tick(1_000);
+    expect(await waitForRoomState(host, (state) => state.cooperationComplete)).toMatchObject({
+      elapsedTicks: 2, energy: 60, integrity: 100,
+    });
+    expect(decisions.mock.results[0]?.value?.action.intent.kind).toBe('confirm-coordinated-repair');
+
+    for (let tick = 3; tick < 180; tick++) {
+      timer.tick(1_000);
+      if (tick % 10 === 5) {
+        await send(`route-${tick}`, { kind: 'route-power' });
+        await send(`cool-${tick}`, { kind: 'cool' });
+      }
+    }
+    expect(room.state).toMatchObject({ phase: 'active', elapsedTicks: 179 });
+    expect(decisions).toHaveBeenCalledTimes(89);
+    timer.tick(1_000);
+    const outcome = await waitForRoomState(host, (state) => state.phase === 'ended');
+    expect(outcome).toMatchObject({
+      elapsedTicks: 180, outcome: 'victory', outcomeReason: 'stabilized', cooperationComplete: true,
+    });
+    expect(timer.active).toBe(false);
+    expect(outcome.coordinatedRepairRequest).toBeUndefined();
+    expect(outcome.emergencyShutdownRequest).toBeUndefined();
+    const finished = room.state.toJSON();
+    timer.tick(1_000);
+    expect(decisions).toHaveBeenCalledTimes(89);
+    expect(room.state.toJSON()).toEqual(finished);
+  } finally {
+    decisions.mockRestore();
+    await harness.close();
+  }
+}, 10_000);
 
 it('validates, deduplicates, and synchronizes cooling across SDK clients', async () => {
   const harness = await startMultiplayerHarness({});
   try {
-    const host = await harness.createRoom<SynchronizedRoomState>(REACTOR_RESCUE_ROOM);
+    const host = await harness.createRoom<SynchronizedRoomState>(REACTOR_RESCUE_ROOM, twoSeats);
     const guest = await harness.joinRoom<SynchronizedRoomState>(host.roomId);
     const { room, scheduled } = controlRoomClock(host);
     const request = { scope: 'round', requestId: 'gameplay', roundId: 'old', intent: { kind: 'cool' } };
@@ -118,7 +257,7 @@ function controlRoomClock(client: ClientRoom) {
 it('synchronizes power routing and cooling with independent cooldowns and idempotent retries', async () => {
   const harness = await startMultiplayerHarness({});
   try {
-    const host = await harness.createRoom<SynchronizedRoomState>(REACTOR_RESCUE_ROOM);
+    const host = await harness.createRoom<SynchronizedRoomState>(REACTOR_RESCUE_ROOM, twoSeats);
     const guest = await harness.joinRoom<SynchronizedRoomState>(host.roomId);
     const { room, scheduled } = controlRoomClock(host);
     await ready(host, 'operator');
@@ -170,7 +309,7 @@ it('synchronizes power routing and cooling with independent cooldowns and idempo
 it('synchronizes repairs with cooling and power routing and rejects spoofed or duplicate effects', async () => {
   const harness = await startMultiplayerHarness({});
   try {
-    const host = await harness.createRoom<SynchronizedRoomState>(REACTOR_RESCUE_ROOM);
+    const host = await harness.createRoom<SynchronizedRoomState>(REACTOR_RESCUE_ROOM, twoSeats);
     const guest = await harness.joinRoom<SynchronizedRoomState>(host.roomId);
     const { room, scheduled } = controlRoomClock(host);
     await ready(host, 'engineer');
@@ -227,14 +366,16 @@ it('synchronizes repairs with cooling and power routing and rejects spoofed or d
 it('synchronizes coordinated repair, isolates rooms, and rejects self-assists and retries without extra effects', async () => {
   const harness = await startMultiplayerHarness({});
   try {
-    const host = await harness.createRoom<SynchronizedRoomState>(REACTOR_RESCUE_ROOM);
+    const host = await harness.createRoom<SynchronizedRoomState>(REACTOR_RESCUE_ROOM, twoSeats);
     const guest = await harness.joinRoom<SynchronizedRoomState>(host.roomId);
-    const solo = await harness.createRoom<SynchronizedRoomState>(REACTOR_RESCUE_ROOM);
+    const solo = await harness.createRoom<SynchronizedRoomState>(REACTOR_RESCUE_ROOM, twoSeats);
+    const observer = await harness.joinRoom<SynchronizedRoomState>(solo.roomId);
     const { room, scheduled } = controlRoomClock(host);
     const { room: soloRoom, scheduled: soloScheduled } = controlRoomClock(solo);
     await ready(host, 'commander');
     await ready(guest, 'technician');
     await ready(solo, 'engineer');
+    await ready(observer, 'operator');
     await sendActions(host, launch);
     await sendActions(solo, launch);
     const { roundId } = room.state;
@@ -305,14 +446,16 @@ it('synchronizes coordinated repair, isolates rooms, and rejects self-assists an
 it('synchronizes emergency shutdown across clients and isolates requests by room and round', async () => {
   const harness = await startMultiplayerHarness({});
   try {
-    const host = await harness.createRoom<SynchronizedRoomState>(REACTOR_RESCUE_ROOM);
+    const host = await harness.createRoom<SynchronizedRoomState>(REACTOR_RESCUE_ROOM, twoSeats);
     const guest = await harness.joinRoom<SynchronizedRoomState>(host.roomId);
-    const solo = await harness.createRoom<SynchronizedRoomState>(REACTOR_RESCUE_ROOM);
+    const solo = await harness.createRoom<SynchronizedRoomState>(REACTOR_RESCUE_ROOM, twoSeats);
+    const observer = await harness.joinRoom<SynchronizedRoomState>(solo.roomId);
     const { room, scheduled } = controlRoomClock(host);
     const { room: soloRoom, scheduled: soloScheduled } = controlRoomClock(solo);
     await ready(host, 'commander');
     await ready(guest, 'technician');
     await ready(solo, 'operator');
+    await ready(observer, 'engineer');
     await sendActions(host, launch);
     await sendActions(solo, launch);
     const { roundId } = room.state;
@@ -432,7 +575,6 @@ it('launches one round across two clients despite duplicate and back-to-back req
     expect(hostClock.scheduled).toHaveBeenCalledExactlyOnceWith(expect.any(Function), 1_000);
     const timer = hostClock.scheduled.mock.results[0]?.value;
     if (!timer) throw new Error('Expected the host round timer');
-    const clear = vi.spyOn(timer, 'clear');
 
     const solo = await harness.createRoom<SynchronizedRoomState>(REACTOR_RESCUE_ROOM);
     const soloClock = controlRoomClock(solo);
@@ -460,20 +602,37 @@ it('launches one round across two clients despite duplicate and back-to-back req
     await Promise.all([host, guest].map((client) => waitForRoomState(client, (state) =>
       state.elapsedTicks === 1 && state.temperature === 41 && state.energy === 69)));
     expect(soloClock.room.state.temperature).toBe(40);
-    hostClock.room.state.energy = 55;
     expect(await sendActions(host, launch)).toEqual([expect.objectContaining({ result: 'rejected', code: 'wrong-phase' })]);
-    expect(hostClock.room.state).toMatchObject({ energy: 55, elapsedTicks: 1 });
+    expect(hostClock.room.state).toMatchObject({ energy: 69, elapsedTicks: 1 });
     expect(soloClock.room.state.energy).toBe(70);
     expect(soloClock.room.state.elapsedTicks).toBe(0);
     soloTimer.tick(1_000);
-    for (let second = 2; second <= 39; second++) timer.tick(1_000);
+    expect(soloClock.room.state).toMatchObject({ elapsedTicks: 1, phase: 'active' });
+  } finally {
+    await harness.close();
+  }
+  verifyDisposal?.();
+});
+
+it('ends an unattended human crew at meltdown and clears pending requests and the timer', async () => {
+  const harness = await startMultiplayerHarness({});
+  try {
+    const host = await harness.createRoom<SynchronizedRoomState>(REACTOR_RESCUE_ROOM, twoSeats);
+    const guest = await harness.joinRoom<SynchronizedRoomState>(host.roomId);
+    const hostClock = controlRoomClock(host);
+    await ready(host, 'technician');
+    await ready(guest, 'commander');
+    await sendActions(host, launch);
+    const timer = hostClock.scheduled.mock.results[0]?.value;
+    if (!timer) throw new Error('Expected the host round timer');
+    const clear = vi.spyOn(timer, 'clear');
+    for (let second = 1; second <= 39; second++) timer.tick(1_000);
     expect(hostClock.room.state).toMatchObject({ temperature: 79, integrity: 90 });
     expect(hostClock.room.state.activeIncident).toBeUndefined();
     timer.tick(1_000);
     await Promise.all([host, guest].map((client) => waitForRoomState(client, (state) =>
       state.elapsedTicks === 40 && state.temperature === 81 && state.integrity === 88
       && state.activeIncident === 'cooling-malfunction' && state.incidentExpirationTick === 50)));
-    expect(soloClock.room.state.activeIncident).toBeUndefined();
     for (let second = 41; second <= 49; second++) timer.tick(1_000);
     expect(hostClock.room.state).toMatchObject({ elapsedTicks: 49, phase: 'active', temperature: 99 });
     const roundId = hostClock.room.state.roundId;
@@ -505,29 +664,26 @@ it('launches one round across two clients despite duplicate and back-to-back req
       .toEqual([expect.objectContaining({ result: 'rejected', code: 'wrong-phase' })]);
     expect(hostClock.room.state.toJSON()).toEqual(finished);
     expect(clear).toHaveBeenCalledTimes(1);
-    expect(soloClock.room.state.temperature).toBe(41);
-    expect(soloClock.room.state.energy).toBe(69);
-    expect(soloClock.room.state.integrity).toBe(90);
     expect(await sendActions(host, launch)).toEqual([expect.objectContaining({ result: 'rejected', code: 'wrong-phase' })]);
     expect(hostClock.scheduled).toHaveBeenCalledTimes(1);
-    expect(soloClock.room.state).toMatchObject({ elapsedTicks: 1, phase: 'active' });
   } finally {
     await harness.close();
   }
-  verifyDisposal?.();
 });
 
 it('wins with distinct-seat repair and ends a separate stable round without cooperation at the deadline', async () => {
   const harness = await startMultiplayerHarness({});
   try {
-    const host = await harness.createRoom<SynchronizedRoomState>(REACTOR_RESCUE_ROOM);
+    const host = await harness.createRoom<SynchronizedRoomState>(REACTOR_RESCUE_ROOM, twoSeats);
     const guest = await harness.joinRoom<SynchronizedRoomState>(host.roomId);
-    const solo = await harness.createRoom<SynchronizedRoomState>(REACTOR_RESCUE_ROOM);
+    const solo = await harness.createRoom<SynchronizedRoomState>(REACTOR_RESCUE_ROOM, twoSeats);
+    const observer = await harness.joinRoom<SynchronizedRoomState>(solo.roomId);
     const crew = controlRoomClock(host);
     const independent = controlRoomClock(solo);
     await ready(host, 'engineer');
     await ready(guest, 'operator');
     await ready(solo, 'engineer');
+    await ready(observer, 'operator');
     await sendActions(host, launch);
     await sendActions(solo, launch);
     const winningRoundId = crew.room.state.roundId;
@@ -610,7 +766,7 @@ it('replays a complete two-seat strategy and isolates cooperation and deadline r
   const harness = await startMultiplayerHarness({});
   try {
     async function launchScenario(options: ReactorScenarioOptions) {
-      const engineer = await harness.createRoom<SynchronizedRoomState>(REACTOR_RESCUE_ROOM);
+      const engineer = await harness.createRoom<SynchronizedRoomState>(REACTOR_RESCUE_ROOM, twoSeats);
       const operator = await harness.joinRoom<SynchronizedRoomState>(engineer.roomId);
       const { room, scheduled } = controlRoomClock(engineer);
       await ready(engineer, 'engineer');
@@ -726,9 +882,11 @@ it('replays a complete two-seat strategy and isolates cooperation and deadline r
 it('keeps playing through sustained heat and depleted energy until integrity fails', async () => {
   const harness = await startMultiplayerHarness({});
   try {
-    const host = await harness.createRoom<SynchronizedRoomState>(REACTOR_RESCUE_ROOM);
+    const host = await harness.createRoom<SynchronizedRoomState>(REACTOR_RESCUE_ROOM, twoSeats);
+    const observer = await harness.joinRoom<SynchronizedRoomState>(host.roomId);
     const { room, scheduled } = controlRoomClock(host);
     await ready(host, 'engineer');
+    await ready(observer, 'operator');
     await sendActions(host, launch);
     const timer = scheduled.mock.results[0]?.value;
     const { roundId } = room.state;

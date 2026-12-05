@@ -4,9 +4,10 @@ import {
   ACTION_ACKNOWLEDGEMENT_MESSAGE, ACTION_MESSAGE, ADMISSION_UNAVAILABLE_MATCHMAKE_CODE,
   DEFAULT_CREW_SIZE, IDENTITY_CLAIM_MATCHMAKE_CODE, INVALID_CAPACITY_MATCHMAKE_CODE, ROOM_FULL_MATCHMAKE_CODE,
   MULTIPLAYER_PROTOCOL_VERSION, PLAYER_ROLES, PROTOCOL_INCOMPATIBLE_MATCHMAKE_CODE, YOUR_SEAT_MESSAGE,
-  type ActionAcknowledgement, type ActionRejectionCode, type BotSeatOrigin, type PlayerRole,
+  type ActionAcknowledgement, type ActionRejectionCode, type BotSeatOrigin, type PlayerRole, type RoundOutcome,
 } from '../../shared/src/multiplayer.ts';
 import { hasIdentityClaim, isActionId, isPlayerRole, isRecord } from './action-validation.ts';
+import { decideBotAction } from './bot-decision.ts';
 import { validateDisplayName } from './display-name.ts';
 import { recordReactorEvent, recordReactorTransitions } from './reactor-events.ts';
 import {
@@ -17,6 +18,8 @@ import {
 import type { RoomCodes } from './room-codes.ts';
 import { CooperationRequestState, CrewSeatState, SynchronizedRoomState } from './room-state.ts';
 import { dispatchRoundAction, type RoundActionSource } from './round-action-dispatcher.ts';
+
+const BOT_DECISION_INTERVAL_TICKS = 2;
 
 function isCrewSize(value: unknown) {
   return value === 2 || value === 3 || value === 4;
@@ -321,19 +324,50 @@ export class ReactorRescueRoom extends Room<{ state: SynchronizedRoomState }> {
     Object.assign(this.state, simulation.readings);
     this.state.criticalExposureTicks = simulation.criticalExposureTicks;
     if (outcome) {
-      this.state.phase = 'ended';
-      this.state.outcome = outcome.result;
-      this.state.outcomeReason = outcome.reason;
-      simulation.cooperation.request = null;
-      simulation.shutdown.request = null;
-      simulation.activeIncident = undefined;
-      simulation.queuedActions.length = 0;
-      simulation.acknowledgementsBySeat.clear();
-      this.#stopRoundTimer();
+      this.#finishRound(simulation, outcome);
+      return;
     }
     this.state.activeIncident = simulation.activeIncident?.kind;
     this.state.incidentExpirationTick = simulation.activeIncident?.expirationTick;
     this.#publishCooperation(simulation);
+    this.#runBotDecisions(simulation);
+  }
+
+  #runBotDecisions(simulation: ReturnType<typeof initializeReactorSimulation>) {
+    const { roundId, crew } = this.state;
+    const { elapsedTicks, durationTicks } = simulation.readings;
+    if (!roundId || elapsedTicks >= durationTicks || elapsedTicks % BOT_DECISION_INTERVAL_TICKS !== 0) return;
+
+    const bots = [...crew.entries()]
+      .filter(([, seat]) => seat.isBot)
+      .sort(([, first], [, second]) => (first.joinOrder ?? 0) - (second.joinOrder ?? 0));
+    for (const [seatId] of bots) {
+      if (this.state.phase !== 'active') return;
+      const requestId = `bot:${roundId}:${seatId}:${elapsedTicks}`;
+      const decision = decideBotAction(this.state, simulation, seatId, requestId);
+      if (!decision || this.#dispatchRoundAction({ kind: 'bot', seatId }, decision.action)) continue;
+      const outcome = evaluateRoundOutcome(simulation);
+      if (outcome) {
+        recordReactorTransitions(this.state, simulation, outcome);
+        this.#finishRound(simulation, outcome);
+        return;
+      }
+    }
+  }
+
+  #finishRound(simulation: ReturnType<typeof initializeReactorSimulation>, outcome: RoundOutcome) {
+    this.state.phase = 'ended';
+    this.state.outcome = outcome.result;
+    this.state.outcomeReason = outcome.reason;
+    simulation.cooperation.request = null;
+    simulation.shutdown.request = null;
+    simulation.activeIncident = undefined;
+    simulation.queuedActions.length = 0;
+    simulation.acknowledgementsBySeat.clear();
+    this.state.activeIncident = undefined;
+    this.state.incidentExpirationTick = undefined;
+    this.#publishCooperation(simulation);
+    this.#stopRoundTimer();
   }
 
   #stopRoundTimer() {

@@ -38,7 +38,7 @@ In the lobby, `set-ready` accepts a Boolean for the sender's own connected human
 
 `launch-round` requires the current connected host and a ready lobby. The occupied crew must fit its selected capacity and assigned specialties must be distinct. The server assigns one fresh round ID and changes the phase to active at tick zero in a single synchronous transition. Later launch requests receive `wrong-phase`. Fresh joins and outstanding reservations can no longer admit players. The server fills all remaining seats from the unused specialties in table order. Configured bots keep their identities and specialties.
 
-The connected host may send `add-bot` or `remove-bot` in the lobby. A configured bot takes the first unused specialty in table order and starts ready. Bot seats count toward capacity alongside connected humans and outstanding reservations. Removing a bot frees its specialty and admission slot. Both configured and launch-fill bots have public server-generated identities and are marked by their origin. Bots have no client connection or host authority. Their automated actions are scheduled by future work.
+The connected host may send `add-bot` or `remove-bot` in the lobby. A configured bot takes the first unused specialty in table order and starts ready. Bot seats count toward capacity alongside connected humans and outstanding reservations. Removing a bot frees its specialty and admission slot. Both configured and launch-fill bots have public server-generated identities and are marked by their origin. Bots have no client connection or host authority.
 
 The browser opts in to a targeted `your-seat` message containing its public seat ID. It uses that ID with the synchronized host and readiness fields to present launch eligibility. The server still authorizes the command against the actual connection.
 
@@ -113,18 +113,18 @@ The room publishes the incident kind and expiration tick alongside elapsed ticks
 
 ## Deterministic step and outcome
 
-The round dispatcher checks request shape, the current round and phase, and the eligibility and specialty of the server-resolved seat. Human requests resolve through the live connection. A future bot scheduler can supply its server-owned seat to the same room dispatch path. The current room dispatches gameplay actions on receipt against the current logical tick. The cooling handler checks the seat's cooldown and shared reserve, then applies the cost, temperature reduction, and next eligible tick together. The power-routing handler checks its own seat cooldown, then applies bounded energy recovery and heat together, even when either resource is already at its cap. The system repair handler validates the seat cooldown and full energy cost, then spends energy and restores bounded integrity together. The room synchronizes resource readings, the pending coordinated repair (including its public requesting seat and last eligible tick), and round cooperation completion in its state patches. The round clock clears the pending request on the first tick after its window and clears any remaining request when the round expires. Intents without a gameplay handler are rejected without changing simulation state.
+The round dispatcher checks request shape, the current round and phase, and the eligibility and specialty of the server-resolved seat. Human requests resolve through the live connection and dispatch on receipt against the current logical tick. The round loop supplies server-owned bot seats to the same dispatch path. Intents without a gameplay handler are rejected without changing simulation state.
 
 Round acknowledgements go only to the originating client and echo the request ID and submitted round ID. The server records each dispatched intent and its result under the authoritative seat and current round. An identical retry returns the prior result. A different valid intent with the same ID returns `request-id-conflict`. Each seat can record up to 256 IDs per round. After that, new IDs return `action-history-full` while recorded IDs remain retryable. The server keeps records until round expiry or disposal so eviction cannot allow a second application.
 
-1. Advance the logical tick. Expire any request whose last eligible tick has passed. Process intents queued before the step began in server receipt order. Requests arriving during a step wait for the next one.
-2. Resolve the actor from the connection or bot seat. Use the same dispatcher for both. Check payload, round ID, phase, seat ownership, request ID, cooldown, cost, and action preconditions against the latest state. Repeated request IDs for the same seat and round return the prior result without reapplying effects. Apply accepted effects atomically and acknowledge them. Rejections may return a reason and do not change gameplay state.
-3. Apply drift, including any incident modifiers, and then damage using the resulting temperature and energy plus any direct incident damage. Resolve outcomes in this order:
+1. Advance the logical tick and expire any request whose last eligible tick has passed.
+2. Apply drift, including any incident modifiers, and then damage using the resulting temperature and energy plus any direct incident damage. Resolve outcomes in this order:
    - Temperature at 100 means defeat by meltdown.
    - Otherwise, integrity at 0 means defeat by system failure.
    - If neither hard loss applies, continue until tick 180. An empty reserve contributes integrity damage and never independently ends the round.
    - At tick 180, victory requires temperature at most 65, energy at least 20, integrity at least 60, and completed cooperation. If any resource fails, record an unstable-reactor defeat. If all three pass but cooperation is incomplete, record a cooperation defeat.
-4. Publish the resulting state. Once terminal, reject gameplay input and clear pending cooperative requests, the active incident, and any queued future actions. The same initial state, ordered intents, and tick sequence give the same result. Use explicit ticks in tests and keep clock and transport outside rule transitions.
+3. If the round remains active, evaluate bots once every two logical ticks, starting at tick 2. Visit bot seats in ascending authoritative `joinOrder`. Each seat can attempt one action and sees the effects of earlier accepted actions at the same tick. The existing room clock drives the pass. There are no independent bot timers.
+4. Publish the resulting state. Terminal cleanup stops the clock and clears pending cooperative requests, the active incident, and per-round dispatch state. The bot pass stops on finalization, including before any bot can act at the deadline. The same initial state, ordered intents, and tick sequence give the same result.
 
 ## Bot decisions
 
@@ -148,7 +148,7 @@ The policy selects the first eligible action in this order.
 10. Repair at normal priority.
 11. Wait.
 
-The same snapshot, seat ID, and caller-supplied request ID produce the same decision. Priority and expected effects stay in the decision. The action uses the same round request as a human action. A future scheduler passes that request and the server-owned bot seat to the common dispatcher, which revalidates gameplay rules against live state and handles retries. Bot strategy thresholds apply at decision time. The existing costs, cooldowns, role effects, confirmation windows, and once-per-round limits apply at execution.
+The same snapshot, seat ID, and caller-supplied request ID produce the same decision. The room derives bot request IDs from the round ID, seat ID, and logical decision tick. A fresh round starts at tick zero with a fresh round ID and empty request history. The dispatcher revalidates each bot action against live state, handles deduplication, and publishes accepted effects through the usual room synchronization. Bot strategy thresholds apply at decision time. The existing costs, cooldowns, role effects, confirmation windows, and once-per-round limits apply at execution.
 
 ## Live reactor telemetry and events
 
@@ -162,8 +162,9 @@ The following values are measured after each tick and shown as temperature / ene
 
 | Scenario | Timeline | Result |
 | --- | --- | --- |
-| Two-seat crew | At ticks 5, 15, and every ten ticks through 175, an Engineer routes power and then cools. At tick 60 the Engineer requests coordinated repair. At tick 63 the other seat confirms, and the reactor reaches 47 / 71 / 100. | At tick 180, 47 / 59 / 85 and cooperation complete produces victory. |
-| Stable solo actions | An Engineer follows the same routing and cooling sequence. A single seat cannot confirm its own coordinated repair request. | At tick 180, 47 / 67 / 75 passes all resource thresholds. The incomplete cooperation objective causes defeat. |
-| Unattended reactor | The crew sends no actions. Heat damage starts at tick 40. | At tick 50, 100 / 20 / 68 causes a meltdown before the deadline. |
+| Two human seats | At ticks 5, 15, and every ten ticks through 175, an Engineer routes power and then cools. At tick 60 the Engineer requests coordinated repair. At tick 63 the other seat confirms, and the reactor reaches 47 / 71 / 100. | At tick 180, 47 / 59 / 85 and cooperation complete produces victory. |
+| Stable actions from one human | An Engineer follows the same routing and cooling sequence. The other human stays idle. | At tick 180, 47 / 67 / 75 passes all resource thresholds. The incomplete cooperation objective causes defeat. |
+| Human Engineer and bot Operator | The Engineer requests coordinated repair at tick 1. The Operator confirms at tick 2. The Engineer routes and then cools every ten ticks from 5 through 175 while the bot makes its normal decisions. | Victory at tick 180. |
+| Unattended human crew | The crew sends no actions. Heat damage starts at tick 40. | At tick 50, 100 / 20 / 68 causes a meltdown before the deadline. |
 
 The full multiplayer scenario also uses emergency shutdown at tick 40, followed by an Operator routing power and an Engineer cooling every ten ticks from 41 through 171. The Engineer repairs at tick 42 and opens a coordinated repair at tick 60. The Operator confirms at tick 63 and routes again at tick 177. This route finishes at 62 / 39 / 85. Replacing the confirmation with a standard repair at tick 63 spends the same energy and caps integrity at the same value, but produces a cooperation defeat. Skipping the final power route after completing cooperation finishes at 61 / 19 / 85 and produces an unstable-reactor defeat.

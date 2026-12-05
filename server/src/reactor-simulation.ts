@@ -134,7 +134,8 @@ export function trySpendReactorEnergy(simulation: ReturnType<typeof initializeRe
   return true;
 }
 
-export type ReactorActionState = Pick<ReturnType<typeof initializeReactorSimulation>, 'readings' | 'cooldownsBySeat'>;
+export type ReactorActionState = Pick<ReturnType<typeof initializeReactorSimulation>,
+  'readings' | 'cooldownsBySeat' | 'cooperation' | 'shutdown'>;
 
 export function getCoolingRejection({ readings, cooldownsBySeat }: ReactorActionState, seatId: string) {
   if (readings.elapsedTicks < (cooldownsBySeat.get(seatId)?.get('cool') ?? 0)) return 'on-cooldown';
@@ -188,87 +189,94 @@ export function routeReactorPower(
   cooldownsBySeat.set(seatId, seatCooldowns);
 }
 
-export function repairReactor(
-  simulation: ReturnType<typeof initializeReactorSimulation>,
-  seatId: string,
-  role: PlayerRole,
-) {
-  const { readings, cooldownsBySeat } = simulation;
-  const cooldowns = cooldownsBySeat.get(seatId);
-  if (readings.elapsedTicks < (cooldowns?.get('repair') ?? 0)) return 'on-cooldown';
-  if (!trySpendReactorEnergy(simulation, REPAIR_COST)) return 'insufficient-energy';
+export function getRepairRejection({ readings, cooldownsBySeat }: ReactorActionState, seatId: string) {
+  if (readings.elapsedTicks < (cooldownsBySeat.get(seatId)?.get('repair') ?? 0)) return 'on-cooldown';
+  if (readings.energy < REPAIR_COST) return 'insufficient-energy';
+}
 
-  const recovery = role === 'technician' ? TECHNICIAN_REPAIR_RECOVERY : REPAIR_RECOVERY;
-  readings.integrity = Math.min(100, readings.integrity + recovery);
-  const seatCooldowns = cooldowns ?? new Map<RoundAction['intent']['kind'], number>();
+export function getRepairRecovery(role: PlayerRole) {
+  return role === 'technician' ? TECHNICIAN_REPAIR_RECOVERY : REPAIR_RECOVERY;
+}
+
+export function repairReactor(simulation: ReactorActionState, seatId: string, role: PlayerRole) {
+  const rejection = getRepairRejection(simulation, seatId);
+  if (rejection) return rejection;
+  const { readings, cooldownsBySeat } = simulation;
+  readings.energy -= REPAIR_COST;
+  readings.integrity = Math.min(100, readings.integrity + getRepairRecovery(role));
+  const seatCooldowns = cooldownsBySeat.get(seatId) ?? new Map<RoundAction['intent']['kind'], number>();
   seatCooldowns.set('repair', readings.elapsedTicks + REPAIR_COOLDOWN_TICKS);
   cooldownsBySeat.set(seatId, seatCooldowns);
 }
 
-export function requestCoordinatedRepair(
-  simulation: ReturnType<typeof initializeReactorSimulation>,
-  seatId: string,
-  role: PlayerRole,
-  id: CooperationRequestId,
+export function getCoordinatedRepairRequestRejection(
+  { cooperation, cooldownsBySeat, readings: { elapsedTicks } }: ReactorActionState, seatId: string,
 ) {
-  const { cooperation, cooldownsBySeat, readings: { elapsedTicks } } = simulation;
   if (cooperation.complete) return 'cooperation-already-complete';
   if (cooperation.request && elapsedTicks <= cooperation.request.lastEligibleTick) return 'repair-request-already-open';
-  const cooldowns = cooldownsBySeat.get(seatId);
-  if (elapsedTicks < (cooldowns?.get('request-coordinated-repair') ?? 0)) return 'on-cooldown';
+  if (elapsedTicks < (cooldownsBySeat.get(seatId)?.get('request-coordinated-repair') ?? 0)) return 'on-cooldown';
+}
 
+export function requestCoordinatedRepair(
+  simulation: ReactorActionState, seatId: string, role: PlayerRole, id: CooperationRequestId,
+) {
+  const rejection = getCoordinatedRepairRequestRejection(simulation, seatId);
+  if (rejection) return rejection;
+  const { cooperation, cooldownsBySeat, readings: { elapsedTicks } } = simulation;
   const window = role === 'commander' ? COMMANDER_REPAIR_WINDOW : COORDINATED_REPAIR_WINDOW;
   cooperation.request = { id, requestingSeatId: seatId, lastEligibleTick: elapsedTicks + window };
-  const seatCooldowns = cooldowns ?? new Map<RoundAction['intent']['kind'], number>();
+  const seatCooldowns = cooldownsBySeat.get(seatId) ?? new Map<RoundAction['intent']['kind'], number>();
   seatCooldowns.set('request-coordinated-repair', elapsedTicks + COORDINATED_REQUEST_COOLDOWN_TICKS);
   cooldownsBySeat.set(seatId, seatCooldowns);
 }
 
-export function confirmCoordinatedRepair(
-  simulation: ReturnType<typeof initializeReactorSimulation>,
-  seatId: string,
-  id: CooperationRequestId,
+export function getCoordinatedRepairConfirmationRejection(
+  { cooperation, readings }: ReactorActionState, seatId: string, id: CooperationRequestId,
 ) {
-  const { cooperation, readings } = simulation;
   if (cooperation.complete) return 'cooperation-already-complete';
   const { request } = cooperation;
   if (!request || request.id !== id || readings.elapsedTicks > request.lastEligibleTick) {
     return 'repair-request-not-active';
   }
   if (request.requestingSeatId === seatId) return 'same-seat';
-  if (!trySpendReactorEnergy(simulation, COORDINATED_REPAIR_COST)) return 'insufficient-energy';
+  if (readings.energy < COORDINATED_REPAIR_COST) return 'insufficient-energy';
+}
 
+export function confirmCoordinatedRepair(simulation: ReactorActionState, seatId: string, id: CooperationRequestId) {
+  const rejection = getCoordinatedRepairConfirmationRejection(simulation, seatId, id);
+  if (rejection) return rejection;
+  const { cooperation, readings } = simulation;
+  readings.energy -= COORDINATED_REPAIR_COST;
   readings.integrity = Math.min(100, readings.integrity + COORDINATED_REPAIR_RECOVERY);
   cooperation.request = null;
   cooperation.complete = true;
 }
 
-export function armEmergencyShutdown(
-  simulation: ReturnType<typeof initializeReactorSimulation>,
-  seatId: string,
-  role: PlayerRole,
-  id: CooperationRequestId,
+export function getEmergencyShutdownArmRejection(
+  { shutdown, cooldownsBySeat, readings }: ReactorActionState, seatId: string,
 ) {
-  const { shutdown, cooldownsBySeat, readings } = simulation;
   if (shutdown.used) return 'shutdown-already-used';
   if (readings.temperature < SHUTDOWN_MINIMUM_TEMPERATURE) return 'shutdown-temperature-too-low';
   if (shutdown.request) return 'shutdown-request-already-open';
-  const cooldowns = cooldownsBySeat.get(seatId);
-  if (readings.elapsedTicks < (cooldowns?.get('arm-emergency-shutdown') ?? 0)) return 'on-cooldown';
+  if (readings.elapsedTicks < (cooldownsBySeat.get(seatId)?.get('arm-emergency-shutdown') ?? 0)) return 'on-cooldown';
+}
 
+export function armEmergencyShutdown(
+  simulation: ReactorActionState, seatId: string, role: PlayerRole, id: CooperationRequestId,
+) {
+  const rejection = getEmergencyShutdownArmRejection(simulation, seatId);
+  if (rejection) return rejection;
+  const { shutdown, cooldownsBySeat, readings } = simulation;
   const window = role === 'commander' ? COMMANDER_SHUTDOWN_WINDOW : SHUTDOWN_WINDOW;
   shutdown.request = { id, requestingSeatId: seatId, lastEligibleTick: readings.elapsedTicks + window };
-  const seatCooldowns = cooldowns ?? new Map<RoundAction['intent']['kind'], number>();
+  const seatCooldowns = cooldownsBySeat.get(seatId) ?? new Map<RoundAction['intent']['kind'], number>();
   seatCooldowns.set('arm-emergency-shutdown', readings.elapsedTicks + SHUTDOWN_ARM_COOLDOWN_TICKS);
   cooldownsBySeat.set(seatId, seatCooldowns);
 }
 
-export function confirmEmergencyShutdown(
-  simulation: ReturnType<typeof initializeReactorSimulation>,
-  seatId: string,
-  id: CooperationRequestId,
+export function getEmergencyShutdownConfirmationRejection(
+  { shutdown, readings }: ReactorActionState, seatId: string, id: CooperationRequestId,
 ) {
-  const { shutdown, readings } = simulation;
   if (shutdown.used) return 'shutdown-already-used';
   const { request } = shutdown;
   if (!request || request.id !== id || readings.elapsedTicks > request.lastEligibleTick) {
@@ -276,8 +284,14 @@ export function confirmEmergencyShutdown(
   }
   if (request.requestingSeatId === seatId) return 'same-seat';
   if (readings.temperature < SHUTDOWN_MINIMUM_TEMPERATURE) return 'shutdown-temperature-too-low';
-  if (!trySpendReactorEnergy(simulation, SHUTDOWN_COST)) return 'insufficient-energy';
+  if (readings.energy < SHUTDOWN_COST) return 'insufficient-energy';
+}
 
+export function confirmEmergencyShutdown(simulation: ReactorActionState, seatId: string, id: CooperationRequestId) {
+  const rejection = getEmergencyShutdownConfirmationRejection(simulation, seatId, id);
+  if (rejection) return rejection;
+  const { shutdown, readings } = simulation;
+  readings.energy -= SHUTDOWN_COST;
   readings.temperature = Math.max(0, readings.temperature - SHUTDOWN_TEMPERATURE_REDUCTION);
   shutdown.request = null;
   shutdown.used = true;

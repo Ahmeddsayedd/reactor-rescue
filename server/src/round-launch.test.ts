@@ -290,6 +290,7 @@ it('replays a defeat in the same room and rejects previous-round actions and tim
 
 it('retains configured bot seats and refills launch vacancies on the next launch', async () => {
   const harness = await startMultiplayerHarness({});
+  const decisions = vi.spyOn(botPolicy, 'decideBotAction');
   try {
     const host = await harness.createRoom<SynchronizedRoomState>(REACTOR_RESCUE_ROOM, { ...twoSeats, crewSize: 3 });
     const { room, scheduled } = controlRoomClock(host);
@@ -299,13 +300,15 @@ it('retains configured bot seats and refills launch vacancies on the next launch
     await sendActions(host, launch);
     const { roundId } = room.state;
     const timer = scheduled.mock.results[0]?.value;
+    const staleCallback = scheduled.mock.calls[0]?.[0];
     const configured = [...room.state.crew.entries()].find(([, seat]) => seat.botOrigin === 'lobby');
     const launchFill = [...room.state.crew.entries()].find(([, seat]) => seat.botOrigin === 'launch-fill');
-    if (!roundId || !timer || !configured || !launchFill) throw new Error('Expected both kinds of bot seats');
+    if (!roundId || !timer || !staleCallback || !configured || !launchFill) throw new Error('Expected a round with both kinds of bot seats');
     const [configuredId, configuredSeat] = configured;
     const [launchFillId] = launchFill;
     for (let tick = 0; tick < 180 && timer.active; tick++) timer.tick(1_000);
     expect(timer.active).toBe(false);
+    decisions.mockClear();
     expect(await sendActions(host, { requestId: 'replay-bots', intent: { kind: 'replay', roundId } }))
       .toEqual([expect.objectContaining({ result: 'accepted' })]);
     const lobby = await waitForRoomState(host, (state) => state.phase === 'lobby');
@@ -313,21 +316,34 @@ it('retains configured bot seats and refills launch vacancies on the next launch
     expect(lobby.crew.get(configuredId)?.ready).toBe(true);
     expect(lobby.crew.has(launchFillId)).toBe(false);
     expect(lobby.roundSummary?.crew.map(({ seatId }) => seatId)).toContain(launchFillId);
+    staleCallback();
+    expect(decisions).not.toHaveBeenCalled();
     await ready(host, 'engineer');
     await sendActions(host, launch);
     const nextTimer = scheduled.mock.results[1]?.value;
     if (!nextTimer) throw new Error('Expected the next round timer');
+    const nextRoundId = room.state.roundId;
+    expect(nextRoundId).not.toBe(roundId);
     expect(room.state.crew.get(configuredId)).toBe(configuredSeat);
     const nextFill = [...room.state.crew.entries()].find(([, seat]) => seat.botOrigin === 'launch-fill');
     expect(nextFill?.[0]).toBeDefined();
     expect(nextFill?.[0]).not.toBe(launchFillId);
     expect(nextFill?.[1].role).toBe('technician');
+    staleCallback();
+    expect(room.state.elapsedTicks).toBe(0);
     nextTimer.tick(1_000);
+    staleCallback();
     expect(room.state.cooperationComplete).toBe(false);
+    expect(decisions).not.toHaveBeenCalled();
     nextTimer.tick(1_000);
     expect(room.state.cooperationComplete).toBe(true);
+    expect(decisions.mock.calls.map(([, , seatId, requestId]) => [seatId, requestId])).toEqual([
+      [configuredId, `bot:${nextRoundId}:${configuredId}:2`],
+      [nextFill?.[0], `bot:${nextRoundId}:${nextFill?.[0]}:2`],
+    ]);
     expect(scheduled).toHaveBeenCalledTimes(2);
   } finally {
+    decisions.mockRestore();
     await harness.close();
   }
 }, 10_000);
@@ -954,6 +970,32 @@ it('wins with distinct-seat repair and ends a separate stable round without coop
   }
 });
 
+async function deliverScenarioStep(
+  { room, clients, roundId }: { room: ReactorRescueRoom; clients: Record<ReactorScenarioStep['actor'], ClientRoom>; roundId: string },
+  step: ReactorScenarioStep,
+  index: number,
+) {
+  let intent: RoundIntent;
+  if (step.kind === 'confirm-coordinated-repair' || step.kind === 'confirm-emergency-shutdown') {
+    const request = step.kind === 'confirm-coordinated-repair'
+      ? room.state.coordinatedRepairRequest : room.state.emergencyShutdownRequest;
+    if (!request) throw new Error(`Missing cooperative request at tick ${step.tick}`);
+    intent = { kind: step.kind, cooperationRequestId: request.id };
+  } else {
+    intent = { kind: step.kind };
+  }
+  const action = { scope: 'round', roundId, requestId: `scenario-${index}`, intent } as const;
+  const before = room.state.toJSON();
+  const [reply, duplicate] = await sendActions(clients[step.actor], ...(step.repeat ? [action, action] : [action]));
+  if (step.rejection) {
+    expect(reply).toMatchObject({ result: 'rejected', code: step.rejection });
+    expect(room.state.toJSON()).toEqual(before);
+  } else {
+    expect(reply).toMatchObject({ result: 'accepted' });
+  }
+  if (step.repeat) expect(duplicate).toEqual(reply);
+}
+
 it('replays a complete two-seat strategy and isolates cooperation and deadline resource failures', async () => {
   const harness = await startMultiplayerHarness({});
   try {
@@ -971,30 +1013,6 @@ it('replays a complete two-seat strategy and isolates cooperation and deadline r
     }
 
     type Scenario = Awaited<ReturnType<typeof launchScenario>>;
-    async function deliver(scenario: Scenario, step: ReactorScenarioStep, index: number) {
-      const { room, clients, roundId } = scenario;
-      let intent: RoundIntent;
-      if (step.kind === 'confirm-coordinated-repair' || step.kind === 'confirm-emergency-shutdown') {
-        const request = step.kind === 'confirm-coordinated-repair'
-          ? room.state.coordinatedRepairRequest : room.state.emergencyShutdownRequest;
-        if (!request) throw new Error(`Missing cooperative request at tick ${step.tick}`);
-        intent = { kind: step.kind, cooperationRequestId: request.id };
-      } else {
-        intent = { kind: step.kind };
-      }
-
-      const action = { scope: 'round', roundId, requestId: `scenario-${index}`, intent } as const;
-      const before = room.state.toJSON();
-      const [reply, duplicate] = await sendActions(clients[step.actor], ...(step.repeat ? [action, action] : [action]));
-      if (step.rejection) {
-        expect(reply).toMatchObject({ result: 'rejected', code: step.rejection });
-        expect(room.state.toJSON()).toEqual(before);
-      } else {
-        expect(reply).toMatchObject({ result: 'accepted' });
-      }
-      if (step.repeat) expect(duplicate).toEqual(reply);
-    }
-
     function comparable({ room }: Scenario) {
       const {
         phase, elapsedTicks, durationTicks, temperature, energy, integrity, criticalExposureTicks,
@@ -1026,7 +1044,7 @@ it('replays a complete two-seat strategy and isolates cooperation and deadline r
       await Promise.all(scenarios.map(async (scenario) => {
         scenario.timer.tick(1_000);
         for (const [index, step] of scenario.steps.entries()) {
-          if (step.tick === tick) await deliver(scenario, step, index);
+          if (step.tick === tick) await deliverScenarioStep(scenario, step, index);
         }
         const { temperature, energy, integrity } = scenario.room.state;
         for (const value of [temperature, energy, integrity]) {
@@ -1070,6 +1088,164 @@ it('replays a complete two-seat strategy and isolates cooperation and deadline r
     await harness.close();
   }
 }, 10_000);
+
+it('isolates scores, requests, and telemetry across a victory, defeat, and another launch in the same room', async () => {
+  const harness = await startMultiplayerHarness({});
+  try {
+    const engineer = await harness.createRoom<SynchronizedRoomState>(REACTOR_RESCUE_ROOM, twoSeats);
+    const operator = await harness.joinRoom<SynchronizedRoomState>(engineer.roomId);
+    const other = await harness.createRoom<SynchronizedRoomState>(REACTOR_RESCUE_ROOM, twoSeats);
+    const { room, scheduled } = controlRoomClock(engineer);
+    const independent = controlRoomClock(other);
+    const clients = { engineer, operator };
+
+    async function synchronized() {
+      const { phase, roundId, elapsedTicks } = room.state;
+      const snapshots = await Promise.all(Object.values(clients).map((client) => waitForRoomState(client, (state) =>
+        state.phase === phase && state.roundId === roundId && state.elapsedTicks === elapsedTicks)));
+      for (const snapshot of snapshots) expect(snapshot.toJSON()).toEqual(room.state.toJSON());
+      return snapshots;
+    }
+
+    async function launchNextRound() {
+      await ready(engineer, 'engineer');
+      await ready(operator, 'operator');
+      expect(await sendActions(engineer, launch)).toEqual([expect.objectContaining({ result: 'accepted' })]);
+      await synchronized();
+      const { roundId } = room.state;
+      const timer = scheduled.mock.results.at(-1)?.value;
+      const callback = scheduled.mock.lastCall?.[0];
+      if (!roundId || !timer || !callback) throw new Error('Expected an active round');
+      expect(room.state).toMatchObject({
+        phase: 'active', elapsedTicks: 0, durationTicks: 180, temperature: 40, energy: 70, integrity: 90,
+        criticalExposureTicks: 0, emergencyShutdownUsed: false, cooperationComplete: false,
+        outcome: undefined, outcomeReason: undefined, finalScore: undefined, roundSummary: undefined,
+        activeIncident: undefined, incidentExpirationTick: undefined,
+        coordinatedRepairRequest: undefined, emergencyShutdownRequest: undefined,
+      });
+      expect(room.state.reactorEvents.toJSON()).toEqual([{ sequence: 1, tick: 0, kind: 'round-started' }]);
+      return { roundId, timer, callback };
+    }
+
+    async function replayRound(roundId: string) {
+      expect(await sendActions(engineer, { requestId: `replay-${roundId}`, intent: { kind: 'replay', roundId } }))
+        .toEqual([expect.objectContaining({ result: 'accepted' })]);
+      await synchronized();
+      expect(room.state).toMatchObject({ phase: 'lobby', elapsedTicks: 0, roundId: undefined, lobbyReady: false });
+      expect(room.state.reactorEvents).toHaveLength(0);
+    }
+
+    await ready(other, 'commander');
+    await sendActions(other, launch);
+    const otherTimer = independent.scheduled.mock.results[0]?.value;
+    if (!otherTimer) throw new Error('Expected the independent round timer');
+    otherTimer.tick(1_000);
+    const otherBefore = (await waitForRoomState(other, (state) => state.elapsedTicks === 1)).toJSON();
+
+    const first = await launchNextRound();
+    const identity = { roomCode: room.state.roomCode, hostSeatId: room.state.hostSeatId, crewSize: room.state.crewSize };
+    const roster = [...room.state.crew.entries()].map(([seatId, { playerId, role }]) => [seatId, playerId, role]);
+    const steps = reactorScenario({ coordinatedRepair: true, finalPowerRoute: true });
+    const lateCool = { tick: 179, actor: 'engineer', kind: 'cool' } as const;
+    const lateRepair = { tick: 179, actor: 'engineer', kind: 'repair' } as const;
+    steps.push(lateCool, lateRepair);
+    const scenario = { room, clients, roundId: first.roundId };
+    for (let tick = 1; tick <= 180; tick++) {
+      first.timer.tick(1_000);
+      for (const [index, step] of steps.entries()) {
+        if (step.tick === tick) await deliverScenarioStep(scenario, step, index);
+      }
+    }
+    expect(room.state).toMatchObject({
+      outcome: 'victory', outcomeReason: 'stabilized', elapsedTicks: 180, finalScore: 865,
+      emergencyShutdownUsed: true, cooperationComplete: true, temperature: 50, energy: 25, integrity: 95,
+    });
+    const firstSummary = room.state.roundSummary;
+    if (!firstSummary) throw new Error('Expected the winning summary');
+    const captured = firstSummary.toJSON();
+    const clientSummaries = (await synchronized()).map((state) => state.roundSummary);
+    const completed = room.state.reactorEvents.filter(({ kind }) => kind === 'request-completed');
+    const oldRepair = completed.find(({ requestType }) => requestType === 'coordinated-repair')?.cooperationRequestId;
+    const oldShutdown = completed.find(({ requestType }) => requestType === 'emergency-shutdown')?.cooperationRequestId;
+    if (!oldRepair || !oldShutdown) throw new Error('Expected both completed requests');
+    expect(room.state.reactorEvents.filter(({ kind }) => kind === 'incident-started')).toHaveLength(3);
+
+    await replayRound(first.roundId);
+    expect(room.state).toMatchObject(identity);
+    expect(room.state.roundSummary).toBe(firstSummary);
+    expect(first.timer.active).toBe(false);
+    first.callback();
+    expect(room.state.elapsedTicks).toBe(0);
+    const second = await launchNextRound();
+    expect(second.roundId).not.toBe(first.roundId);
+    expect(room.state).toMatchObject(identity);
+    expect([...room.state.crew.entries()].map(([seatId, { playerId, role }]) => [seatId, playerId, role])).toEqual(roster);
+    const fresh = room.state.toJSON();
+    first.callback();
+    expect(second.timer.active).toBe(true);
+
+    const route = { scope: 'round', roundId: first.roundId, intent: { kind: 'route-power' },
+      requestId: `scenario-${steps.findIndex(({ tick }) => tick === 177)}` } as const;
+    expect(await sendActions(operator, route)).toEqual([expect.objectContaining({ code: 'wrong-round' })]);
+    expect(room.state.toJSON()).toEqual(fresh);
+    const nextRoute = { ...route, roundId: second.roundId };
+    expect(await sendActions(operator, nextRoute, nextRoute)).toEqual([
+      expect.objectContaining({ result: 'accepted' }), expect.objectContaining({ result: 'accepted' }),
+    ]);
+    expect(room.state).toMatchObject({ elapsedTicks: 0, temperature: 41, energy: 90 });
+    const nextScenario = { room, clients, roundId: second.roundId };
+    await deliverScenarioStep(nextScenario, lateCool, steps.length - 2);
+    await deliverScenarioStep(nextScenario, lateRepair, steps.length - 1);
+    expect(room.state).toMatchObject({ temperature: 29, energy: 76, integrity: 100 });
+
+    for (let tick = 1; tick <= 59; tick++) second.timer.tick(1_000);
+    expect(room.state).toMatchObject({ phase: 'active', elapsedTicks: 59, temperature: 98, energy: 17 });
+    const currentRound = { scope: 'round', roundId: second.roundId } as const;
+    expect(await sendActions(engineer,
+      { ...currentRound, requestId: 'second-repair', intent: { kind: 'request-coordinated-repair' } },
+      { ...currentRound, requestId: 'second-shutdown', intent: { kind: 'arm-emergency-shutdown' } },
+    )).toEqual([expect.objectContaining({ result: 'accepted' }), expect.objectContaining({ result: 'accepted' })]);
+    expect(room.state.coordinatedRepairRequest).toMatchObject({ id: `${second.roundId}:59`, lastEligibleTick: 67 });
+    expect(room.state.emergencyShutdownRequest).toMatchObject({ id: `${second.roundId}:shutdown:59`, lastEligibleTick: 65 });
+    const pending = room.state.toJSON();
+    expect(await sendActions(operator,
+      { ...currentRound, requestId: 'old-repair', intent: { kind: 'confirm-coordinated-repair', cooperationRequestId: oldRepair } },
+      { ...currentRound, requestId: 'old-shutdown', intent: { kind: 'confirm-emergency-shutdown', cooperationRequestId: oldShutdown } },
+    )).toEqual([expect.objectContaining({ code: 'repair-request-not-active' }), expect.objectContaining({ code: 'shutdown-request-not-active' })]);
+    expect(room.state.toJSON()).toEqual(pending);
+    second.timer.tick(1_000);
+    second.timer.tick(1_000);
+    await synchronized();
+    expect(room.state).toMatchObject({
+      outcome: 'defeat', outcomeReason: 'meltdown', elapsedTicks: 61, finalScore: 248, cooperationComplete: false,
+      temperature: 100, energy: 15, integrity: 66, coordinatedRepairRequest: undefined, emergencyShutdownRequest: undefined,
+    });
+    expect(room.state.roundSummary).toMatchObject({ roundId: second.roundId, finalScore: 248 });
+    expect(firstSummary.toJSON()).toEqual(captured);
+    for (const summary of clientSummaries) expect(summary?.toJSON()).toEqual(captured);
+    expect(independent.room.state.toJSON()).toEqual(otherBefore);
+
+    const secondFinal = room.state.toJSON();
+    expect(await sendActions(engineer, {
+      requestId: `replay-${first.roundId}`, intent: { kind: 'replay', roundId: first.roundId },
+    })).toEqual([expect.objectContaining({ code: 'wrong-round' })]);
+    expect(room.state.toJSON()).toEqual(secondFinal);
+    await replayRound(second.roundId);
+    expect(room.state.roundSummary).toMatchObject({ roundId: second.roundId, finalScore: 248 });
+    const third = await launchNextRound();
+    expect(new Set([first.roundId, second.roundId, third.roundId, otherBefore.roundId]).size).toBe(4);
+    expect(scheduled).toHaveBeenCalledTimes(3);
+    second.callback();
+    expect(room.state.elapsedTicks).toBe(0);
+    expect(third.timer.active).toBe(true);
+    otherTimer.tick(1_000);
+    expect(independent.room.state).toMatchObject({ elapsedTicks: 2, roundId: otherBefore.roundId, cooperationComplete: false });
+    expect(independent.room.state.coordinatedRepairRequest?.id).toBe(`${otherBefore.roundId}:2`);
+    expect(room.state).toMatchObject({ elapsedTicks: 0, energy: 70, coordinatedRepairRequest: undefined });
+  } finally {
+    await harness.close();
+  }
+}, 15_000);
 
 it('keeps playing through sustained heat and depleted energy until integrity fails', async () => {
   const harness = await startMultiplayerHarness({});

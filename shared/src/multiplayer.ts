@@ -43,7 +43,7 @@ export type LobbyIntent =
   | { kind: 'add-bot' }
   | { kind: 'remove-bot'; botSeatId: string }
   | { kind: 'launch-round' }
-  | { kind: 'replay' };
+  | { kind: 'replay'; roundId: RoundId };
 
 export type RoundIntent =
   | { kind: 'cool' }

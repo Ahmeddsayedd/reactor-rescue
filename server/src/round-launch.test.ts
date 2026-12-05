@@ -195,9 +195,139 @@ it('wins a full round with one human Engineer and one bot Operator through gamep
     expect(decisions).toHaveBeenCalledTimes(89);
     expect(room.state.roundSummary).toBe(summary);
     expect(room.state.toJSON()).toEqual(finished);
+    expect(await sendActions(host, { requestId: 'replay-victory', intent: { kind: 'replay', roundId } }))
+      .toEqual([expect.objectContaining({ result: 'accepted' })]);
+    const lobby = await waitForRoomState(host, (state) => state.phase === 'lobby');
+    expect(lobby).toMatchObject({ roomCode: outcome.roomCode, elapsedTicks: 0, lobbyReady: false });
+    expect(lobby.roundSummary?.toJSON()).toEqual(summary?.toJSON());
+    expect(lobby.crew.size).toBe(1);
+    expect(scheduled).toHaveBeenCalledTimes(1);
   } finally {
     decisions.mockRestore();
     score.mockRestore();
+    await harness.close();
+  }
+}, 10_000);
+
+it('replays a defeat in the same room and rejects previous-round actions and timer callbacks after relaunch', async () => {
+  const harness = await startMultiplayerHarness({});
+  try {
+    const host = await harness.createRoom<SynchronizedRoomState>(REACTOR_RESCUE_ROOM, twoSeats);
+    const guest = await harness.joinRoom<SynchronizedRoomState>(host.roomId);
+    const { room, scheduled } = controlRoomClock(host);
+    await ready(host, 'engineer');
+    await ready(guest, 'operator');
+    expect(await sendActions(host, { requestId: 'lobby-replay', intent: { kind: 'replay', roundId: 'old' } }))
+      .toEqual([expect.objectContaining({ code: 'wrong-phase' })]);
+    expect(await sendActions(host, launch)).toEqual([expect.objectContaining({ result: 'accepted' })]);
+    const { roundId, roomCode, hostSeatId } = room.state;
+    const timer = scheduled.mock.results[0]?.value;
+    const staleCallback = scheduled.mock.calls[0]?.[0];
+    if (!roundId || !timer || !staleCallback) throw new Error('Expected the first round');
+    const replay = { requestId: 'replay-defeat', intent: { kind: 'replay', roundId } };
+    const priorSeats = [...room.state.crew.entries()].map(([id, seat]) => [id, seat.toJSON()] as const);
+    expect(await sendActions(host, replay)).toEqual([expect.objectContaining({ code: 'wrong-phase' })]);
+    const action = { scope: 'round', roundId, requestId: 'cool-once', intent: { kind: 'cool' } } as const;
+    expect(await sendActions(host, action)).toEqual([expect.objectContaining({ result: 'accepted' })]);
+    for (let tick = 0; tick < 180 && timer.active; tick++) timer.tick(1_000);
+    expect(timer.active).toBe(false);
+    expect(room.state.outcome).toBe('defeat');
+    const summary = room.state.roundSummary;
+    expect(summary?.roundId).toBe(roundId);
+
+    expect(await sendActions(guest, replay)).toEqual([expect.objectContaining({ code: 'host-required' })]);
+    expect(await sendActions(host, { ...replay, intent: { kind: 'replay', roundId: 'older-round' } }))
+      .toEqual([expect.objectContaining({ code: 'wrong-round' })]);
+    expect(await sendActions(host, replay, replay)).toEqual([
+      expect.objectContaining({ result: 'accepted' }), expect.objectContaining({ code: 'wrong-phase' }),
+    ]);
+    for (const client of [host, guest]) {
+      const lobby = await waitForRoomState(client, (state) => state.phase === 'lobby');
+      expect(lobby).toMatchObject({ roomCode, hostSeatId, crewSize: 2, lobbyReady: false, elapsedTicks: 0 });
+      expect(lobby.roundId).toBeUndefined();
+      expect(lobby.outcome).toBeUndefined();
+      expect(lobby.finalScore).toBeUndefined();
+      expect(lobby.roundSummary?.toJSON()).toEqual(summary?.toJSON());
+      expect([...lobby.crew.entries()].map(([id, seat]) => [id, seat.toJSON()])).toEqual(
+        priorSeats.map(([id, seat]) => [id, { ...seat, ready: false }]),
+      );
+    }
+    staleCallback();
+    expect(room.state.elapsedTicks).toBe(0);
+    expect(scheduled).toHaveBeenCalledTimes(1);
+    expect(await sendActions(host, launch)).toEqual([expect.objectContaining({ code: 'lobby-not-ready' })]);
+    expect(await sendActions(host, action)).toEqual([expect.objectContaining({ code: 'wrong-phase' })]);
+    await ready(host, 'engineer');
+    await ready(guest, 'operator');
+    expect(await sendActions(host, launch, launch)).toEqual([
+      expect.objectContaining({ result: 'accepted' }), expect.objectContaining({ code: 'wrong-phase' }),
+    ]);
+    expect(scheduled).toHaveBeenCalledTimes(2);
+    const nextRoundId = room.state.roundId;
+    expect(nextRoundId).toBeDefined();
+    expect(nextRoundId).not.toBe(roundId);
+    const nextTimer = scheduled.mock.results[1]?.value;
+    if (!nextTimer || !nextRoundId) throw new Error('Expected a new round');
+    for (const client of [host, guest]) {
+      const active = await waitForRoomState(client, (state) => state.phase === 'active' && state.roundId === nextRoundId);
+      expect(active).toMatchObject({ elapsedTicks: 0, temperature: 40, energy: 70, integrity: 90, cooperationComplete: false });
+      expect(active.roundSummary).toBeUndefined();
+      expect(active.reactorEvents.map(({ kind }) => kind)).toEqual(['round-started']);
+    }
+    staleCallback();
+    expect(room.state.elapsedTicks).toBe(0);
+    expect(nextTimer.active).toBe(true);
+    expect(await sendActions(host, action)).toEqual([expect.objectContaining({ code: 'wrong-round' })]);
+    expect(room.state.energy).toBe(70);
+    expect(await sendActions(host, { ...action, roundId: nextRoundId }))
+      .toEqual([expect.objectContaining({ result: 'accepted' })]);
+    nextTimer.tick(1_000);
+    expect(room.state).toMatchObject({ elapsedTicks: 1, temperature: 29, energy: 63 });
+  } finally {
+    await harness.close();
+  }
+}, 10_000);
+
+it('retains configured bot seats and refills launch vacancies on the next launch', async () => {
+  const harness = await startMultiplayerHarness({});
+  try {
+    const host = await harness.createRoom<SynchronizedRoomState>(REACTOR_RESCUE_ROOM, { ...twoSeats, crewSize: 3 });
+    const { room, scheduled } = controlRoomClock(host);
+    await ready(host, 'engineer');
+    expect(await sendActions(host, { requestId: 'add-bot', intent: { kind: 'add-bot' } }))
+      .toEqual([expect.objectContaining({ result: 'accepted' })]);
+    await sendActions(host, launch);
+    const { roundId } = room.state;
+    const timer = scheduled.mock.results[0]?.value;
+    const configured = [...room.state.crew.entries()].find(([, seat]) => seat.botOrigin === 'lobby');
+    const launchFill = [...room.state.crew.entries()].find(([, seat]) => seat.botOrigin === 'launch-fill');
+    if (!roundId || !timer || !configured || !launchFill) throw new Error('Expected both kinds of bot seats');
+    const [configuredId, configuredSeat] = configured;
+    const [launchFillId] = launchFill;
+    for (let tick = 0; tick < 180 && timer.active; tick++) timer.tick(1_000);
+    expect(timer.active).toBe(false);
+    expect(await sendActions(host, { requestId: 'replay-bots', intent: { kind: 'replay', roundId } }))
+      .toEqual([expect.objectContaining({ result: 'accepted' })]);
+    const lobby = await waitForRoomState(host, (state) => state.phase === 'lobby');
+    expect(lobby.crew.get(configuredId)?.toJSON()).toEqual(configuredSeat.toJSON());
+    expect(lobby.crew.get(configuredId)?.ready).toBe(true);
+    expect(lobby.crew.has(launchFillId)).toBe(false);
+    expect(lobby.roundSummary?.crew.map(({ seatId }) => seatId)).toContain(launchFillId);
+    await ready(host, 'engineer');
+    await sendActions(host, launch);
+    const nextTimer = scheduled.mock.results[1]?.value;
+    if (!nextTimer) throw new Error('Expected the next round timer');
+    expect(room.state.crew.get(configuredId)).toBe(configuredSeat);
+    const nextFill = [...room.state.crew.entries()].find(([, seat]) => seat.botOrigin === 'launch-fill');
+    expect(nextFill?.[0]).toBeDefined();
+    expect(nextFill?.[0]).not.toBe(launchFillId);
+    expect(nextFill?.[1].role).toBe('technician');
+    nextTimer.tick(1_000);
+    expect(room.state.cooperationComplete).toBe(false);
+    nextTimer.tick(1_000);
+    expect(room.state.cooperationComplete).toBe(true);
+    expect(scheduled).toHaveBeenCalledTimes(2);
+  } finally {
     await harness.close();
   }
 }, 10_000);

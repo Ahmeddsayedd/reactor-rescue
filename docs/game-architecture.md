@@ -38,13 +38,17 @@ In the lobby, `set-ready` accepts a Boolean for the sender's own connected human
 
 `launch-round` requires the current connected host and a ready lobby. The occupied crew must fit its selected capacity and assigned specialties must be distinct. The server assigns one fresh round ID and changes the phase to active at tick zero in a single synchronous transition. Later launch requests receive `wrong-phase`. Fresh joins and outstanding reservations can no longer admit players. The server fills all remaining seats from the unused specialties in table order. Configured bots keep their identities and specialties.
 
+After victory or defeat, the connected host can send the lobby intent `replay` with the finished round's `roundId`. A non-host receives `host-required`, a replay outside the ended phase receives `wrong-phase`, and an ID for a different finished round receives `wrong-round`. A successful replay returns the same room and invite code to the lobby, resets human readiness, and keeps connected humans and configured bots with their specialties. Launch-fill bots leave the live roster, and configured bots stay ready.
+
+Replay discards the old simulation and resets the live telemetry while preserving the previous summary in the lobby. The room clock stays stopped until the host launches through the normal readiness checks. Launch clears the old summary and initializes a fresh simulation, round ID, and clock. Round actions and clock callbacks carrying the previous round ID cannot advance or alter the new round.
+
 The connected host may send `add-bot` or `remove-bot` in the lobby. A configured bot takes the first unused specialty in table order and starts ready. Bot seats count toward capacity alongside connected humans and outstanding reservations. Removing a bot frees its specialty and admission slot. Both configured and launch-fill bots have public server-generated identities and are marked by their origin. Bots have no client connection or host authority.
 
 The browser opts in to a targeted `your-seat` message containing its public seat ID. It uses that ID with the synchronized host and readiness fields to present launch eligibility. The server still authorizes the command against the actual connection.
 
 An accepted launch starts one room-scoped timer. Each scheduled second advances the server by one logical tick, and the client displays `durationTicks - elapsedTicks` from the synchronized snapshot. The server evaluates the outcome after each complete tick. A hard defeat or the evaluation at tick 180 enters the terminal `ended` phase and clears the timer. Room disposal also clears the timer.
 
-The server initializes a fresh simulation after validating launch. It publishes temperature 40, energy 70, integrity 90, and elapsed tick zero in the launch snapshot. Each round owns its empty action queue, seat cooldowns, acknowledgement history, and cooperation state. A rejected launch leaves the current simulation intact. Future replay can use the same initializer for the next accepted launch.
+The server initializes a fresh simulation after validating launch. It publishes temperature 40, energy 70, integrity 90, and elapsed tick zero in the launch snapshot. Each round owns its empty action queue, seat cooldowns, acknowledgement history, and cooperation state. A rejected launch leaves the current state intact.
 
 ## Protocol compatibility
 
@@ -147,7 +151,7 @@ The room publishes an optional `roundSummary` with the ended state. It contains 
 
 The summary lists seats in join order, with their public seat and player IDs, display names, specialties, and human or bot classification. The server captures the roster after launch fills the remaining seats, so departures during or after the round do not remove participants from the summary.
 
-Finalization creates one frozen snapshot per round and publishes a detached copy through the room schema. Later clock callbacks, rejected actions, and live roster changes leave the published summary intact. The summary lives with the ended round in memory. Fresh-round initialization clears the previous summary and captures a new roster.
+Finalization creates one frozen snapshot per round and publishes a detached copy through the room schema. Later clock callbacks, rejected actions, and live roster changes leave the published summary intact. The room keeps it in memory through the ended phase and replay lobby. The next launch clears it and captures a new roster.
 
 ## Bot decisions
 

@@ -13,6 +13,7 @@ import * as botPolicy from './bot-decision.ts';
 import { ReactorRescueRoom } from './reactor-rescue-room.ts';
 import type { SynchronizedRoomState } from './room-state.ts';
 import * as roundActions from './round-action-dispatcher.ts';
+import * as teamScore from './team-score.ts';
 
 type ClientRoom = Room<unknown, SynchronizedRoomState>;
 
@@ -121,12 +122,14 @@ it('schedules bots on even ticks in seat order through the common dispatcher, in
 it('wins a full round with one human Engineer and one bot Operator through gameplay actions', async () => {
   const harness = await startMultiplayerHarness({});
   const decisions = vi.spyOn(botPolicy, 'decideBotAction');
+  const score = vi.spyOn(teamScore, 'calculateTeamScore');
   try {
     const host = await harness.createRoom<SynchronizedRoomState>(REACTOR_RESCUE_ROOM, {
       crewSize: 2, protocolVersion: MULTIPLAYER_PROTOCOL_VERSION,
     });
     const { room, scheduled } = controlRoomClock(host);
     await ready(host, 'engineer');
+    expect(room.state.finalScore).toBeUndefined();
     await sendActions(host, launch);
     const { roundId } = room.state;
     const timer = scheduled.mock.results[0]?.value;
@@ -151,21 +154,37 @@ it('wins a full round with one human Engineer and one bot Operator through gamep
       }
     }
     expect(room.state).toMatchObject({ phase: 'active', elapsedTicks: 179 });
+    expect(room.state.finalScore).toBeUndefined();
+    expect(score).not.toHaveBeenCalled();
     expect(decisions).toHaveBeenCalledTimes(89);
     timer.tick(1_000);
     const outcome = await waitForRoomState(host, (state) => state.phase === 'ended');
     expect(outcome).toMatchObject({
       elapsedTicks: 180, outcome: 'victory', outcomeReason: 'stabilized', cooperationComplete: true,
     });
+    expect(score).toHaveBeenCalledExactlyOnceWith({
+      outcome: { result: 'victory', reason: 'stabilized' },
+      elapsedTicks: 180,
+      finalResources: expect.objectContaining({
+        temperature: outcome.temperature, energy: outcome.energy, integrity: outcome.integrity,
+      }),
+      cooperationComplete: true,
+    });
+    expect(outcome.finalScore).toBe(score.mock.results[0]?.value);
     expect(timer.active).toBe(false);
     expect(outcome.coordinatedRepairRequest).toBeUndefined();
     expect(outcome.emergencyShutdownRequest).toBeUndefined();
     const finished = room.state.toJSON();
     timer.tick(1_000);
+    expect(await sendActions(host, {
+      scope: 'round', roundId, requestId: 'after-finish', intent: { kind: 'route-power' },
+    })).toEqual([expect.objectContaining({ result: 'rejected', code: 'wrong-phase' })]);
+    expect(score).toHaveBeenCalledTimes(1);
     expect(decisions).toHaveBeenCalledTimes(89);
     expect(room.state.toJSON()).toEqual(finished);
   } finally {
     decisions.mockRestore();
+    score.mockRestore();
     await harness.close();
   }
 }, 10_000);
@@ -647,6 +666,7 @@ it('ends an unattended human crew at meltdown and clears pending requests and th
       const ended = await waitForRoomState(client, (state) => state.phase === 'ended');
       expect(ended).toMatchObject({
         elapsedTicks: 50, temperature: 100, energy: 20, integrity: 68, outcome: 'defeat', outcomeReason: 'meltdown',
+        finalScore: 239,
       });
       expect(ended.activeIncident).toBeUndefined();
       expect(ended.incidentExpirationTick).toBeUndefined();
@@ -730,7 +750,7 @@ it('wins with distinct-seat repair and ends a separate stable round without coop
     const victory = await Promise.all([host, guest].map((client) => waitForRoomState(client, (state) =>
       state.phase === 'ended' && state.outcome === 'victory' && state.outcomeReason === 'stabilized')));
     for (const state of victory) {
-      expect(state).toMatchObject({ elapsedTicks: 180, temperature: 47, energy: 59, integrity: 85 });
+      expect(state).toMatchObject({ elapsedTicks: 180, temperature: 47, energy: 59, integrity: 85, finalScore: 882 });
     }
     const [hostSnapshot, guestSnapshot] = victory;
     expect(guestSnapshot?.toJSON()).toEqual(hostSnapshot?.toJSON());
@@ -753,7 +773,7 @@ it('wins with distinct-seat repair and ends a separate stable round without coop
     const defeat = await waitForRoomState(solo, (state) => state.phase === 'ended');
     expect(defeat).toMatchObject({
       elapsedTicks: 180, temperature: 47, energy: 67, integrity: 75,
-      outcome: 'defeat', outcomeReason: 'cooperation-incomplete',
+      outcome: 'defeat', outcomeReason: 'cooperation-incomplete', finalScore: 570,
     });
     expect(defeat.reactorEvents.some((event) => event.requestType === 'coordinated-repair')).toBe(false);
     expect(defeat.reactorEvents.at(-1)).toMatchObject({ kind: 'round-ended', outcomeReason: 'cooperation-incomplete' });

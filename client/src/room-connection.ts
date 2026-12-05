@@ -10,7 +10,7 @@ import { ROOM_CODE_PATH } from '../../shared/src/room-code.ts';
 import { classifyConnectionCode, ConnectionFailure, connectionProblem, describeConnectionFailure } from './connection-errors.ts';
 
 type RoomState = ReturnType<SynchronizedRoomState['toJSON']>;
-type RoomSnapshot = Readonly<Omit<RoomState, 'crew'>> & {
+export type RoomSnapshot = Readonly<Omit<RoomState, 'crew'>> & {
   readonly crew: Readonly<Record<string, Readonly<RoomState['crew'][string]>>>;
   readonly orderedSeatIds: readonly string[];
 };

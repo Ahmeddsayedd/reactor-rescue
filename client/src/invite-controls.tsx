@@ -1,14 +1,11 @@
 import { useRef, useState, type FormEvent } from 'react';
-import { DEFAULT_CREW_SIZE, PLAYER_ROLES, type CrewSize, type LobbyIntent, type PlayerRole } from '../../shared/src/multiplayer.ts';
+import { DEFAULT_CREW_SIZE, PLAYER_ROLES, type CrewSize, type LobbyIntent } from '../../shared/src/multiplayer.ts';
 import { normalizeRoomCode } from '../../shared/src/room-code.ts';
 import { connectionProblem } from './connection-errors.ts';
+import { CrewRoster, roleLabels } from './crew-roster.tsx';
 import { createInviteLink, readInviteLink } from './invite-link.ts';
 import { createRoomConnection, useRoomConnection } from './room-connection.ts';
 import { DisplayNameForm, ShareInvite } from './room-identity.tsx';
-
-const roleLabels: Record<PlayerRole, string> = {
-  engineer: 'Engineer', operator: 'Operator', technician: 'Technician', commander: 'Commander',
-};
 
 function isPending(status: ReturnType<typeof useRoomConnection>['status']) {
   return status === 'creating' || status === 'joining' || status === 'leaving';
@@ -58,20 +55,9 @@ export function InviteControls({ page }: { page: URL }) {
         : <p role="status">Waiting for the room code.</p>}
       {localSeat && state?.phase === 'lobby' && <DisplayNameForm key={snapshot.seatId} displayName={localSeat.displayName}
         acknowledgement={acknowledgement} onSave={(displayName) => sendLobbyIntent({ kind: 'set-display-name', displayName })} />}
-      {state && state.orderedSeatIds.length > 0 && <ul className="crew-roster" aria-label="Crew roster">
-        {state.orderedSeatIds.map((seatId) => {
-          const seat = state.crew[seatId];
-          const ownSeat = seatId === snapshot.seatId;
-          return seat && <li key={seatId} className={ownSeat ? 'crew-roster-local' : undefined}>
-            <span>{seat.displayName}{ownSeat && ' · You'}{seatId === state.hostSeatId && ' · Host'}
-              {seat.role && ` · ${roleLabels[seat.role]}`}</span>
-            <span>{seat.isBot ? 'Bot · Ready' : seat.connected ? `Connected · ${seat.ready ? 'Ready' : 'Not ready'}` : 'Disconnected'}</span>
-            {seat.isBot && state.phase === 'lobby' && !hostBlock && <button type="button"
-              aria-label={`Remove ${seat.displayName}`}
-              onClick={() => sendLobbyIntent({ kind: 'remove-bot', botSeatId: seatId })}>Remove</button>}
-          </li>;
-        })}
-      </ul>}
+      {state && <CrewRoster room={state} localSeatId={snapshot.seatId}
+        onRemoveBot={state.phase === 'lobby' && !hostBlock
+          ? (botSeatId) => sendLobbyIntent({ kind: 'remove-bot', botSeatId }) : undefined} />}
       {state?.phase === 'lobby' && state.orderedSeatIds.length > 0 && <>
         {!hostBlock && <button type="button" disabled={state.orderedSeatIds.length >= state.crewSize}
           onClick={() => sendLobbyIntent({ kind: 'add-bot' })}>Add bot</button>}

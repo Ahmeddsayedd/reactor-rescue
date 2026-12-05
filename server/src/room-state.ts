@@ -60,5 +60,6 @@ export const SynchronizedRoomState = schema({
   outcomeReason: t.string<RoundOutcome['reason']>().optional(),
   criticalExposureTicks: t.uint16().default(0),
   reactorEvents: t.array(ReactorEventState),
+  finalScore: t.uint16().optional(),
 }, 'SynchronizedRoomState');
 export type SynchronizedRoomState = SchemaType<typeof SynchronizedRoomState>;

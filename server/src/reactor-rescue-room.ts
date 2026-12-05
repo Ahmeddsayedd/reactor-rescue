@@ -18,6 +18,7 @@ import {
 import type { RoomCodes } from './room-codes.ts';
 import { CooperationRequestState, CrewSeatState, SynchronizedRoomState } from './room-state.ts';
 import { dispatchRoundAction, type RoundActionSource } from './round-action-dispatcher.ts';
+import { calculateTeamScore } from './team-score.ts';
 
 const BOT_DECISION_INTERVAL_TICKS = 2;
 
@@ -302,6 +303,7 @@ export class ReactorRescueRoom extends Room<{ state: SynchronizedRoomState }> {
     this.state.incidentExpirationTick = undefined;
     this.state.outcome = undefined;
     this.state.outcomeReason = undefined;
+    this.state.finalScore = undefined;
     this.state.criticalExposureTicks = simulation.criticalExposureTicks;
     this.state.reactorEvents.clear();
     recordReactorEvent(this.state, simulation.readings.elapsedTicks, { kind: 'round-started' });
@@ -356,6 +358,12 @@ export class ReactorRescueRoom extends Room<{ state: SynchronizedRoomState }> {
   }
 
   #finishRound(simulation: ReturnType<typeof initializeReactorSimulation>, outcome: RoundOutcome) {
+    this.state.finalScore = calculateTeamScore({
+      outcome,
+      elapsedTicks: simulation.readings.elapsedTicks,
+      finalResources: simulation.readings,
+      cooperationComplete: simulation.cooperation.complete,
+    });
     this.state.phase = 'ended';
     this.state.outcome = outcome.result;
     this.state.outcomeReason = outcome.reason;

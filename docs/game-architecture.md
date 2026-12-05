@@ -126,6 +126,21 @@ Round acknowledgements go only to the originating client and echo the request ID
 3. If the round remains active, evaluate bots once every two logical ticks, starting at tick 2. Visit bot seats in ascending authoritative `joinOrder`. Each seat can attempt one action and sees the effects of earlier accepted actions at the same tick. The existing room clock drives the pass. There are no independent bot timers.
 4. Publish the resulting state. Terminal cleanup stops the clock and clears pending cooperative requests, the active incident, and per-round dispatch state. The bot pass stops on finalization, including before any bot can act at the deadline. The same initial state, ordered intents, and tick sequence give the same result.
 
+## Final team score
+
+The server calculates one team score when the round ends, using the terminal reactor readings, elapsed ticks, cooperation progress, and authoritative outcome. Human and bot actions contribute to the same team state.
+
+| Component | Points |
+| --- | --- |
+| Survival | `floor(elapsedTicks / 180 × 300)` |
+| Integrity | `final integrity × 2` |
+| Energy | `final energy` |
+| Temperature stability | `100 − final temperature` |
+| Cooperation | 100 if mandatory coordinated repair was completed, otherwise 0 |
+| Victory | 200 for an authoritative victory, otherwise 0 |
+
+Elapsed ticks are clamped to 0–180 and each resource to 0–100. The sum is bounded to 0–1000 and rounded down to an integer. The outcome is decided before scoring. The room synchronizes `finalScore` with the terminal state and keeps it fixed for the rest of that round. A fresh round starts without a score.
+
 ## Bot decisions
 
 During an active round, the server can evaluate a bot seat against the current simulation. Cooling is a candidate from temperature 60. It has normal priority through 79 and becomes urgent at 80. Cooling requires at least 6 energy and an expired or absent seat cooling cooldown. The decision reports the expected reduction using the seat's assigned specialty, 12 for an Engineer and 10 for any other specialty.

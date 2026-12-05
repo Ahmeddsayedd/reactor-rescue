@@ -141,8 +141,63 @@ h1 span {
   border-color: #ff9f91;
 }
 
+.crew-local-identity {
+  overflow-wrap: anywhere;
+}
+
+.crew-local-identity strong {
+  color: var(--signal);
+}
+
+.invite-share,
+.crew-name-form {
+  box-sizing: border-box;
+  width: min(100%, 30rem);
+}
+
 .invite-share {
-  width: min(100%, 28rem);
+  justify-items: stretch;
+  padding: 0.9rem;
+  border: 1px solid #33525d;
+  border-radius: 0.65rem;
+  background: linear-gradient(155deg, #1a2c39, #101924 75%);
+}
+
+.invite-copy-field,
+.crew-name-form {
+  display: grid;
+  gap: 0.45rem;
+}
+
+.room-field-actions {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0.5rem;
+}
+
+.room-field-actions :is(input, button) {
+  min-width: 0;
+  min-height: 44px;
+}
+
+.invite-share #invite-room-code {
+  color: var(--signal);
+  font: 700 1.15rem/1.35 ui-monospace, monospace;
+  letter-spacing: 0.09em;
+}
+
+.invite-copy-field [role="status"] {
+  color: #c4d2e0;
+  font-size: 0.875rem;
+}
+
+.invite-copy-field [role="status"]:empty {
+  position: absolute;
+}
+
+.crew-name-error {
+  color: #ffe0d7;
+  font-size: 0.875rem;
 }
 
 .crew-roster {
@@ -161,6 +216,11 @@ h1 span {
   padding: 0.4rem 0.6rem;
   background: #151e2b;
   overflow-wrap: anywhere;
+}
+
+.crew-roster .crew-roster-local {
+  background: #19333a;
+  box-shadow: inset 2px 0 var(--signal);
 }
 
 .crew-roster li span:last-child {
@@ -253,5 +313,15 @@ h1 span {
 
   .reactor {
     width: min(72%, 18rem);
+  }
+}
+
+@media (max-width: 460px) {
+  .room-field-actions {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .room-field-actions button {
+    justify-self: start;
   }
 }

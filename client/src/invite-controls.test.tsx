@@ -1,5 +1,6 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, expect, it, vi } from 'vitest';
+import { CrewSeatState, SynchronizedRoomState } from '../../server/src/room-state.ts';
 import { connectionProblem } from './connection-errors.ts';
 import { InviteControls } from './invite-controls.tsx';
 import * as roomConnection from './room-connection.ts';
@@ -57,3 +58,49 @@ it.each(['room-full', 'room-unavailable', 'network-unavailable'] as const)(
     expect(markup).not.toContain('disabled=""');
   },
 );
+
+function connectedRoom(phase: 'lobby' | 'active' | 'ended' = 'lobby') {
+  const state = new SynchronizedRoomState({ phase, roundId: 'live-round', roomCode: 'ABCD23', hostSeatId: 'host-seat' });
+  state.crew.set('host-seat', new CrewSeatState({ displayName: 'Alex', connected: true, role: 'engineer' }));
+  state.crew.set('guest-seat', new CrewSeatState({ displayName: 'Alex', connected: true, role: 'operator' }));
+  return { ...state.toJSON(), orderedSeatIds: ['host-seat', 'guest-seat'] };
+}
+
+it.each(['http://localhost:5173', 'https://crew.example'])('marks the authoritative local seat and generates a public invite on %s', (origin) => {
+  const markup = renderEntry(`${origin}/?sessionId=private&reconnectionToken=private#private`, {
+    status: 'connected', roomId: 'internal-id', seatId: 'guest-seat', state: connectedRoom(),
+  });
+  expect(markup).toContain('You are <strong>Alex</strong>');
+  expect(markup).toMatch(/Alex · Host · Engineer/);
+  expect(markup).toMatch(/class="crew-roster-local"><span>Alex · You · Operator/);
+  expect(markup).toContain('<label for="crew-display-name">Display name</label>');
+  expect(markup).toContain('Save name');
+  expect(markup).toContain('<label for="invite-room-code">Room code</label>');
+  expect(markup).toMatch(/id="invite-room-code"[^>]*value="ABCD23"/);
+  expect(markup).toContain('Copy room code');
+  expect(markup).toContain('Copy invite link');
+  expect(markup).toContain(`value="${origin}/?invite=ABCD23"`);
+  expect(markup).not.toMatch(/internal-id|sessionId|reconnectionToken|private/);
+});
+
+it('waits for the local seat and room code instead of assigning the first crew member', () => {
+  const markup = renderEntry('/', { status: 'connected', roomId: 'internal-id', state: undefined });
+  expect(markup).toContain('Waiting to confirm your seat.');
+  expect(markup).toContain('Waiting for the room code.');
+  expect(markup).not.toContain('Copy room code');
+
+  const withoutSeat = renderEntry('/', { status: 'connected', roomId: 'internal-id', state: connectedRoom() });
+  expect(withoutSeat).not.toContain('crew-roster-local');
+  expect(withoutSeat).not.toContain('Save name');
+});
+
+it('shows identity and code after a round without offering lobby-only editing or invite sharing', () => {
+  const markup = renderEntry('/', {
+    status: 'connected', roomId: 'internal-id', seatId: 'host-seat', state: connectedRoom('ended'),
+  });
+  expect(markup).toContain('You are <strong>Alex</strong>');
+  expect(markup).toContain('Copy room code');
+  expect(markup).not.toContain('Copy invite link');
+  expect(markup).not.toContain('Save name');
+  expect(markup).toContain('Return to lobby');
+});

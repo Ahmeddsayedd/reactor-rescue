@@ -48,6 +48,8 @@ The connected host may send `add-bot` or `remove-bot` in the lobby. A configured
 
 The browser opts in to a targeted `your-seat` message containing its public seat ID. It uses that ID with the synchronized host and readiness fields to present launch eligibility. The server still authorizes the command against the actual connection.
 
+The room marks the seat matching `your-seat` as the local player. The display-name form keeps the draft on rejection and associates the server's validation feedback with the field. The room code and lobby invite URL are copyable from labeled, read-only fields. If clipboard access fails, the browser selects the field contents for manual copying. Invite URLs use the application origin and public room code.
+
 An accepted launch starts one room-scoped timer. Each scheduled second advances the server by one logical tick, and the client displays `durationTicks - elapsedTicks` from the synchronized snapshot. The server evaluates the outcome after each complete tick. A hard defeat or the evaluation at tick 180 enters the terminal `ended` phase and clears the timer. Room disposal also clears the timer.
 
 The server initializes a fresh simulation after validating launch. It publishes temperature 40, energy 70, integrity 90, and elapsed tick zero in the launch snapshot. Each round owns its empty action queue, seat cooldowns, acknowledgement history, and cooperation state. A rejected launch leaves the current state intact.

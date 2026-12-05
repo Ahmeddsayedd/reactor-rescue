@@ -5,6 +5,7 @@ import {
   DEFAULT_CREW_SIZE, IDENTITY_CLAIM_MATCHMAKE_CODE, INVALID_CAPACITY_MATCHMAKE_CODE, ROOM_FULL_MATCHMAKE_CODE,
   MULTIPLAYER_PROTOCOL_VERSION, PLAYER_ROLES, PROTOCOL_INCOMPATIBLE_MATCHMAKE_CODE, YOUR_SEAT_MESSAGE,
   type ActionAcknowledgement, type ActionRejectionCode, type BotSeatOrigin, type PlayerRole, type RoundOutcome,
+  type RoundSummary,
 } from '../../shared/src/multiplayer.ts';
 import { hasIdentityClaim, isActionId, isPlayerRole, isRecord } from './action-validation.ts';
 import { decideBotAction } from './bot-decision.ts';
@@ -16,9 +17,9 @@ import {
   requestCoordinatedRepair, routeReactorPower,
 } from './reactor-simulation.ts';
 import type { RoomCodes } from './room-codes.ts';
-import { CooperationRequestState, CrewSeatState, SynchronizedRoomState } from './room-state.ts';
+import { CooperationRequestState, createRoundSummaryState, CrewSeatState, SynchronizedRoomState } from './room-state.ts';
 import { dispatchRoundAction, type RoundActionSource } from './round-action-dispatcher.ts';
-import { calculateTeamScore } from './team-score.ts';
+import { captureRoundCrew, createRoundSummary } from './round-summary.ts';
 
 const BOT_DECISION_INTERVAL_TICKS = 2;
 
@@ -33,6 +34,8 @@ export class ReactorRescueRoom extends Room<{ state: SynchronizedRoomState }> {
   #code?: string;
   #roundTimer?: Delayed;
   #simulation?: ReturnType<typeof initializeReactorSimulation>;
+  #roundCrew: RoundSummary['crew'] = [];
+  #roundSummary?: RoundSummary;
 
   constructor(roomCodes: RoomCodes) {
     super();
@@ -297,6 +300,8 @@ export class ReactorRescueRoom extends Room<{ state: SynchronizedRoomState }> {
       this.#addBotSeat(role, 'launch-fill');
     }
     this.#simulation = simulation;
+    this.#roundCrew = captureRoundCrew(crew);
+    this.#roundSummary = undefined;
     this.state.roundId = randomUUID();
     Object.assign(this.state, simulation.readings);
     this.state.activeIncident = undefined;
@@ -304,6 +309,7 @@ export class ReactorRescueRoom extends Room<{ state: SynchronizedRoomState }> {
     this.state.outcome = undefined;
     this.state.outcomeReason = undefined;
     this.state.finalScore = undefined;
+    this.state.roundSummary = undefined;
     this.state.criticalExposureTicks = simulation.criticalExposureTicks;
     this.state.reactorEvents.clear();
     recordReactorEvent(this.state, simulation.readings.elapsedTicks, { kind: 'round-started' });
@@ -358,12 +364,17 @@ export class ReactorRescueRoom extends Room<{ state: SynchronizedRoomState }> {
   }
 
   #finishRound(simulation: ReturnType<typeof initializeReactorSimulation>, outcome: RoundOutcome) {
-    this.state.finalScore = calculateTeamScore({
+    const { roundId } = this.state;
+    if (this.state.phase !== 'active' || !roundId || this.#roundSummary) return;
+    const summary = createRoundSummary(roundId, {
       outcome,
       elapsedTicks: simulation.readings.elapsedTicks,
       finalResources: simulation.readings,
       cooperationComplete: simulation.cooperation.complete,
-    });
+    }, this.#roundCrew);
+    this.#roundSummary = summary;
+    this.state.roundSummary = createRoundSummaryState(summary);
+    this.state.finalScore = summary.finalScore;
     this.state.phase = 'ended';
     this.state.outcome = outcome.result;
     this.state.outcomeReason = outcome.reason;
@@ -401,6 +412,8 @@ export class ReactorRescueRoom extends Room<{ state: SynchronizedRoomState }> {
   onDispose() {
     this.#stopRoundTimer();
     this.#simulation = undefined;
+    this.#roundCrew = [];
+    this.#roundSummary = undefined;
     this.#seatsBySession.clear();
     if (this.#code) this.#roomCodes.release(this.#code);
   }

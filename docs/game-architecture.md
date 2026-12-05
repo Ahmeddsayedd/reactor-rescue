@@ -141,6 +141,14 @@ The server calculates one team score when the round ends, using the terminal rea
 
 Elapsed ticks are clamped to 0–180 and each resource to 0–100. The sum is bounded to 0–1000 and rounded down to an integer. The outcome is decided before scoring. The room synchronizes `finalScore` with the terminal state and keeps it fixed for the rest of that round. A fresh round starts without a score.
 
+## Round summary
+
+The room publishes an optional `roundSummary` with the ended state. It contains the round ID, outcome and reason, elapsed ticks, final temperature, energy and integrity, mandatory cooperation status, final team score, and the six score components. The score and its breakdown come from the same calculation.
+
+The summary lists seats in join order, with their public seat and player IDs, display names, specialties, and human or bot classification. The server captures the roster after launch fills the remaining seats, so departures during or after the round do not remove participants from the summary.
+
+Finalization creates one frozen snapshot per round and publishes a detached copy through the room schema. Later clock callbacks, rejected actions, and live roster changes leave the published summary intact. The summary lives with the ended round in memory. Fresh-round initialization clears the previous summary and captures a new roster.
+
 ## Bot decisions
 
 During an active round, the server can evaluate a bot seat against the current simulation. Cooling is a candidate from temperature 60. It has normal priority through 79 and becomes urgent at 80. Cooling requires at least 6 energy and an expired or absent seat cooling cooldown. The decision reports the expected reduction using the seat's assigned specialty, 12 for an Engineer and 10 for any other specialty.

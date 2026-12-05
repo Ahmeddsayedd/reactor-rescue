@@ -116,12 +116,33 @@ export type ReactorEvent =
   }
   | { kind: 'round-ended'; outcome: RoundOutcome['result']; outcomeReason: RoundOutcome['reason'] };
 
-export type RoundSummary = {
-  outcome: RoundOutcome;
+export type RoundCrewMember = Readonly<{
+  seatId: string;
+  playerId?: string;
+  displayName: string;
+  role?: PlayerRole;
+  isBot: boolean;
+}>;
+
+export type TeamScoreBreakdown = Readonly<{
+  survival: number;
+  integrity: number;
+  energy: number;
+  stability: number;
+  cooperation: number;
+  victory: number;
+}>;
+
+export type RoundSummary = Readonly<{
+  roundId: RoundId;
+  outcome: Readonly<RoundOutcome>;
   elapsedTicks: number;
-  finalResources: { temperature: number; energy: number; integrity: number };
+  finalResources: Readonly<{ temperature: number; energy: number; integrity: number }>;
   cooperationComplete: boolean;
-};
+  finalScore: number;
+  scoreBreakdown: TeamScoreBreakdown;
+  crew: readonly RoundCrewMember[];
+}>;
 
 /** Server-owned round lifecycle. Launch and replay are transitions between phases. */
 export type RoundState =

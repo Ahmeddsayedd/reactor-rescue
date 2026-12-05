@@ -1,9 +1,8 @@
 import { expect, it } from 'vitest';
-import type { RoundSummary } from '../../shared/src/multiplayer.ts';
-import { calculateTeamScore } from './team-score.ts';
+import { calculateTeamScore, type RoundScoreInput } from './team-score.ts';
 
-const victory: RoundSummary['outcome'] = { result: 'victory', reason: 'stabilized' };
-const defeat: RoundSummary['outcome'] = { result: 'defeat', reason: 'meltdown' };
+const victory: RoundScoreInput['outcome'] = { result: 'victory', reason: 'stabilized' };
+const defeat: RoundScoreInput['outcome'] = { result: 'defeat', reason: 'meltdown' };
 
 it('scores the same terminal performance deterministically and awards the authoritative victory bonus', () => {
   const result = Object.freeze({

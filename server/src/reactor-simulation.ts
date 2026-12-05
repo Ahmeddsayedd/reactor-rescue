@@ -4,7 +4,7 @@ import type {
 import type { RoundActionHistory } from './round-action-dispatcher.ts';
 
 type RoundAction = Extract<ActionRequest, { scope: 'round' }>;
-const CRITICAL_TEMPERATURE = 80;
+export const CRITICAL_TEMPERATURE = 80;
 const COOLING_COST = 6;
 const COOLING_REDUCTION = 10;
 const ENGINEER_COOLING_REDUCTION = 12;
@@ -134,19 +134,28 @@ export function trySpendReactorEnergy(simulation: ReturnType<typeof initializeRe
   return true;
 }
 
+type CoolingState = Pick<ReturnType<typeof initializeReactorSimulation>, 'readings' | 'cooldownsBySeat'>;
+
+export function getCoolingRejection({ readings, cooldownsBySeat }: CoolingState, seatId: string) {
+  if (readings.elapsedTicks < (cooldownsBySeat.get(seatId)?.get('cool') ?? 0)) return 'on-cooldown';
+  if (readings.energy < COOLING_COST) return 'insufficient-energy';
+}
+
+export function getCoolingReduction(role: PlayerRole) {
+  return role === 'engineer' ? ENGINEER_COOLING_REDUCTION : COOLING_REDUCTION;
+}
+
 export function coolReactor(
   simulation: ReturnType<typeof initializeReactorSimulation>,
   seatId: string,
   role: PlayerRole,
 ) {
   const { readings, cooldownsBySeat } = simulation;
-  const cooldowns = cooldownsBySeat.get(seatId);
-  if (readings.elapsedTicks < (cooldowns?.get('cool') ?? 0)) return 'on-cooldown';
-  if (!trySpendReactorEnergy(simulation, COOLING_COST)) return 'insufficient-energy';
-
-  const reduction = role === 'engineer' ? ENGINEER_COOLING_REDUCTION : COOLING_REDUCTION;
-  readings.temperature = Math.max(0, readings.temperature - reduction);
-  const seatCooldowns = cooldowns ?? new Map<RoundAction['intent']['kind'], number>();
+  const rejection = getCoolingRejection(simulation, seatId);
+  if (rejection) return rejection;
+  readings.energy -= COOLING_COST;
+  readings.temperature = Math.max(0, readings.temperature - getCoolingReduction(role));
+  const seatCooldowns = cooldownsBySeat.get(seatId) ?? new Map<RoundAction['intent']['kind'], number>();
   seatCooldowns.set('cool', readings.elapsedTicks + COOLING_COOLDOWN_TICKS);
   cooldownsBySeat.set(seatId, seatCooldowns);
 }

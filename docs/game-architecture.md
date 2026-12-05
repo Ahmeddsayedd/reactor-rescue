@@ -126,6 +126,12 @@ Round acknowledgements go only to the originating client and echo the request ID
    - At tick 180, victory requires temperature at most 65, energy at least 20, integrity at least 60, and completed cooperation. If any resource fails, record an unstable-reactor defeat. If all three pass but cooperation is incomplete, record a cooperation defeat.
 4. Publish the resulting state. Once terminal, reject gameplay input and clear pending cooperative requests, the active incident, and any queued future actions. The same initial state, ordered intents, and tick sequence give the same result. Use explicit ticks in tests and keep clock and transport outside rule transitions.
 
+## Bot cooling decisions
+
+During an active round, the server can evaluate a bot seat against the current simulation. Below temperature 60 the bot idles. From 60 through 79 cooling has normal priority, and from 80 onward it is urgent. Cooling requires at least 6 energy and an expired or absent seat cooling cooldown. The decision reports the expected reduction using the seat's assigned specialty, 12 for an Engineer and 10 for any other specialty.
+
+The same snapshot, seat ID, and caller-supplied request ID produce the same decision. Priority and expected reduction stay in the decision, while the action uses the ordinary round request with a `cool` intent. A future scheduler passes that request and the server-owned bot seat to the common dispatcher, which revalidates against live state and handles request retries. Accepted cooling spends 6 energy and starts the usual four-tick seat cooldown. Scheduling, power routing, and repair priorities are future work.
+
 ## Live reactor telemetry and events
 
 The room snapshot publishes authoritative temperature, energy, integrity, elapsed and duration ticks, and consecutive critical exposure ticks. Round time remaining is the duration minus elapsed ticks while active, and zero after termination. The active incident and expiration tick provide the incident countdown. Coordinated repair and emergency shutdown each expose their pending request, public requesting seat, and inclusive confirmation deadline. The snapshot also carries cooperation completion, shutdown usage, and the final outcome and reason.

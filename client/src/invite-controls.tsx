@@ -1,5 +1,6 @@
-import { useRef, useState } from 'react';
+import { useRef, useState, type FormEvent } from 'react';
 import { DEFAULT_CREW_SIZE, PLAYER_ROLES, type CrewSize, type LobbyIntent, type PlayerRole } from '../../shared/src/multiplayer.ts';
+import { normalizeRoomCode } from '../../shared/src/room-code.ts';
 import { connectionProblem } from './connection-errors.ts';
 import { createInviteLink, readInviteLink } from './invite-link.ts';
 import { createRoomConnection, useRoomConnection } from './room-connection.ts';
@@ -7,6 +8,10 @@ import { createRoomConnection, useRoomConnection } from './room-connection.ts';
 const roleLabels: Record<PlayerRole, string> = {
   engineer: 'Engineer', operator: 'Operator', technician: 'Technician', commander: 'Commander',
 };
+
+function isPending(status: ReturnType<typeof useRoomConnection>['status']) {
+  return status === 'creating' || status === 'joining' || status === 'leaving';
+}
 
 function ShareInvite({ link }: { link: string }) {
   const [message, setMessage] = useState('');
@@ -34,6 +39,8 @@ export function InviteControls({ page }: { page: URL }) {
   const invite = readInviteLink(page);
   const [connection] = useState(createRoomConnection);
   const [crewSize, setCrewSize] = useState<CrewSize>(DEFAULT_CREW_SIZE);
+  const [roomCodeInput, setRoomCodeInput] = useState('');
+  const [invalidCode, setInvalidCode] = useState(false);
   const nextLobbyRequest = useRef(0);
   const [lobbyRequestId, setLobbyRequestId] = useState<string>();
   const snapshot = useRoomConnection(connection);
@@ -46,8 +53,8 @@ export function InviteControls({ page }: { page: URL }) {
   }
 
   if (invite.status === 'invalid') {
-    return <div className="invite-controls">
-      <p role="alert">{connectionProblem('invalid-room-code').error}</p>
+    return <div className="invite-controls room-entry room-entry--invite">
+      <p className="room-entry-feedback" role="alert">{connectionProblem('invalid-room-code').error}</p>
       <a href="/">Return to Reactor Rescue</a>
     </div>;
   }
@@ -117,28 +124,58 @@ export function InviteControls({ page }: { page: URL }) {
     </div>;
   }
 
-  const busy = snapshot.status === 'creating' || snapshot.status === 'joining' || snapshot.status === 'leaving';
+  const busy = isPending(snapshot.status);
   const invited = invite.status === 'valid';
-  return <div className="invite-controls">
-    {invited && <p>Invitation to room {invite.code}</p>}
-    {!invited && <label>
-      Crew size{' '}
-      <select value={crewSize} disabled={busy} onChange={(event) => {
+  const pendingMessage = snapshot.status === 'creating' ? 'Creating room…'
+    : snapshot.status === 'joining' ? 'Joining room…' : 'Leaving room…';
+
+  function createRoom(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (isPending(connection.getSnapshot().status)) return;
+    setInvalidCode(false);
+    void connection.create(crewSize);
+  }
+
+  function joinRoom(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (isPending(connection.getSnapshot().status)) return;
+    const code = invited ? invite.code : normalizeRoomCode(roomCodeInput);
+    setInvalidCode(!code);
+    if (code) void connection.joinByCode(code);
+  }
+
+  return <div className={`invite-controls room-entry${invited ? ' room-entry--invite' : ''}`}>
+    {!invited && <form className="room-entry-card" aria-labelledby="create-room-title" aria-busy={busy} onSubmit={createRoom}>
+      <h2 id="create-room-title">Create room</h2>
+      <label htmlFor="crew-size">Crew size</label>
+      <select id="crew-size" value={crewSize} disabled={busy} onChange={(event) => {
         const selected = Number(event.currentTarget.value);
         if (selected === 2 || selected === 3 || selected === 4) setCrewSize(selected);
       }}>
-        <option value={2}>2</option>
-        <option value={3}>3</option>
-        <option value={4}>4</option>
+        <option value={2}>2 seats</option>
+        <option value={3}>3 seats</option>
+        <option value={4}>4 seats</option>
       </select>
-    </label>}
-    <button type="button" disabled={busy} onClick={() => void (invited
-      ? connection.joinByCode(invite.code)
-      : connection.create(crewSize))}>
-      {invited ? 'Join room' : 'Create room'}
-    </button>
-    {busy && <p role="status">{snapshot.status === 'leaving' ? 'Leaving room…' : 'Connecting…'}</p>}
-    {snapshot.status === 'error' && <p role="alert">{snapshot.error}</p>}
+      <button type="submit" disabled={busy}>Create room</button>
+    </form>}
+    <form className="room-entry-card" aria-labelledby="join-room-title" aria-busy={busy} onSubmit={joinRoom}>
+      <h2 id="join-room-title">{invited ? 'Join invited room' : 'Join room'}</h2>
+      {invited ? <p>Room code <strong className="room-entry-code">{invite.code}</strong></p> : <>
+        <label htmlFor="room-code">Room code</label>
+        <input id="room-code" className="room-entry-code" name="roomCode" type="text"
+          value={roomCodeInput} disabled={busy} autoComplete="off" autoCapitalize="characters" spellCheck={false}
+          aria-invalid={invalidCode || undefined} aria-describedby={invalidCode ? 'room-code-error' : undefined}
+          placeholder="ABC234" required onChange={(event) => {
+            setRoomCodeInput(event.currentTarget.value);
+            setInvalidCode(false);
+          }} />
+      </>}
+      <button className={invited ? undefined : 'room-entry-secondary'} type="submit" disabled={busy}>Join room</button>
+    </form>
+    {busy && <p className="room-entry-feedback" role="status">{pendingMessage}</p>}
+    {invalidCode ? <p className="room-entry-feedback" id="room-code-error" role="alert">
+      Enter the six-character room code from your host.
+    </p> : snapshot.status === 'error' && <p className="room-entry-feedback" role="alert">{snapshot.error}</p>}
     {invited && <a href="/">Return to Reactor Rescue</a>}
   </div>;
 }

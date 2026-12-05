@@ -67,6 +67,80 @@ h1 span {
   margin-top: 1.5rem;
 }
 
+.room-entry {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+  align-items: stretch;
+  justify-items: stretch;
+  gap: 0.9rem;
+  width: min(100%, 36rem);
+}
+
+.room-entry--invite {
+  grid-template-columns: minmax(0, 1fr);
+  max-width: 22rem;
+}
+
+.room-entry-card {
+  display: grid;
+  align-content: start;
+  gap: 0.5rem;
+  min-width: 0;
+  padding: clamp(0.9rem, 2vw, 1.2rem);
+  border: 1px solid #33525d;
+  border-radius: 0.65rem;
+  background: linear-gradient(155deg, #1a2c39, #101924 75%);
+}
+
+.room-entry-card h2 {
+  margin: 0 0 0.4rem;
+  font-size: 1.1rem;
+  line-height: 1.35;
+}
+
+.room-entry-card label,
+.room-entry-card p {
+  color: #c4d2e0;
+  font-size: 0.875rem;
+}
+
+.room-entry-card .room-entry-code {
+  font-family: ui-monospace, monospace;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+}
+
+.room-entry-card strong.room-entry-code {
+  margin-inline-start: 0.35em;
+  color: var(--signal);
+}
+
+.room-entry-card button {
+  margin-top: 0.35rem;
+}
+
+.room-entry-card .room-entry-secondary {
+  color: var(--signal);
+  background: #10232b;
+}
+
+.room-entry-card :is(button, input, select) {
+  min-width: 0;
+  min-height: 44px;
+}
+
+.room-entry-feedback {
+  grid-column: 1 / -1;
+  padding: 0.7rem 0.85rem;
+  border-inline-start: 2px solid var(--signal);
+  background: #14232e;
+  line-height: 1.5;
+}
+
+.room-entry-feedback[role="alert"] {
+  color: #ffe0d7;
+  border-color: #ff9f91;
+}
+
 .invite-share {
   width: min(100%, 28rem);
 }
@@ -111,7 +185,7 @@ h1 span {
   color: var(--signal);
 }
 
-.invite-controls :is(button, input) {
+.invite-controls :is(button, input, select) {
   box-sizing: border-box;
   border: 1px solid #477980;
   border-radius: 0.35rem;
@@ -131,10 +205,15 @@ h1 span {
   cursor: wait;
 }
 
-.invite-controls input {
+.invite-controls :is(input, select) {
   width: 100%;
   color: inherit;
   background: #151e2b;
+}
+
+.invite-controls :is(button, input, select, a):focus-visible {
+  outline: 2px solid var(--signal);
+  outline-offset: 3px;
 }
 
 .reactor {

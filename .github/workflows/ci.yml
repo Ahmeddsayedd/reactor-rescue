@@ -28,8 +28,11 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Pull evaluation smoke-test image
+        run: docker pull node:24-bookworm
       - name: Run lint, type checking, and tests
+        env:
+          EVAL_TEST_IMAGE: node:24-bookworm
         run: npm run check
-
       - name: Build project
         run: npm run build

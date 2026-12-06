@@ -189,6 +189,8 @@ The room snapshot publishes authoritative temperature, energy, integrity, elapse
 
 The browser switches to the reactor dashboard when the synchronized phase becomes active. It shows exact readings, the round and incident countdowns, critical heat exposure, the required coordinated repair, and the crew roster. Resource indicators show Warning outside the deadline stability targets and Critical for temperature at 80 or above, empty energy reserves, or zero integrity. All display values update from room snapshots.
 
+Each crew seat publishes the server's next eligible tick for each action on cooldown. The dashboard compares those ticks with the synchronized round clock and submits typed intents for the current round. It waits for the matching acknowledgement and, on acceptance, the corresponding state patch before unlocking submissions. Cooperative prompts use the synchronized requester and inclusive deadline, with confirmation available to a different seat.
+
 The snapshot retains the 32 newest round events in sequence order. A fresh round resets the feed. Events mark round start and end, incident start and end, entry into and recovery from critical exposure, and the opening, expiration, or completion of cooperative requests. Terminal cleanup clears pending state, with the round-ended event identifying the outcome. Repeated acknowledgements and unchanged telemetry do not add events. The feed carries only public round data. Action acknowledgements, including rejection reasons and client request IDs, stay on the originating connection.
 
 ## Example timelines

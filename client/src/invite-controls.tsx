@@ -5,6 +5,7 @@ import { connectionProblem } from './connection-errors.ts';
 import { CrewRoster } from './crew-roster.tsx';
 import { createInviteLink, readInviteLink } from './invite-link.ts';
 import { LobbyControls } from './lobby-controls.tsx';
+import { ReactorActionControls } from './reactor-action-controls.tsx';
 import { ReactorDashboard } from './reactor-dashboard.tsx';
 import { createRoomConnection, useRoomConnection } from './room-connection.ts';
 import { DisplayNameForm, ShareInvite } from './room-identity.tsx';
@@ -43,7 +44,9 @@ export function InviteControls({ page }: { page: URL }) {
     const code = state?.roomCode;
     if (state?.phase === 'active') {
       return <div className="active-dashboard">
-        <ReactorDashboard room={state} localSeatId={snapshot.seatId} />
+        <ReactorDashboard room={state} localSeatId={snapshot.seatId}>
+          <ReactorActionControls key={state.roundId} snapshot={snapshot} connection={connection} />
+        </ReactorDashboard>
         {!snapshot.seatId && <p role="status">Connected. Waiting to confirm your seat.</p>}
         {snapshot.error && <p role="alert">{snapshot.error}</p>}
         <footer className="dashboard-footer">

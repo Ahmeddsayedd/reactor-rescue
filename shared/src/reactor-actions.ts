@@ -1,0 +1,24 @@
+// Approved action costs, effects, and timing for simulation and display.
+export const COOLING_COST = 6;
+export const COOLING_REDUCTION = 10;
+export const ENGINEER_COOLING_REDUCTION = 12;
+export const COOLING_COOLDOWN_TICKS = 4;
+export const ROUTING_RECOVERY = 18;
+export const OPERATOR_ROUTING_RECOVERY = 20;
+export const ROUTING_HEAT = 1;
+export const ROUTING_COOLDOWN_TICKS = 6;
+export const REPAIR_COST = 8;
+export const REPAIR_RECOVERY = 10;
+export const TECHNICIAN_REPAIR_RECOVERY = 14;
+export const REPAIR_COOLDOWN_TICKS = 5;
+export const COORDINATED_REPAIR_WINDOW = 8;
+export const COMMANDER_REPAIR_WINDOW = 10;
+export const COORDINATED_REQUEST_COOLDOWN_TICKS = 6;
+export const COORDINATED_REPAIR_COST = 8;
+export const COORDINATED_REPAIR_RECOVERY = 16;
+export const SHUTDOWN_MINIMUM_TEMPERATURE = 80;
+export const SHUTDOWN_WINDOW = 6;
+export const COMMANDER_SHUTDOWN_WINDOW = 9;
+export const SHUTDOWN_ARM_COOLDOWN_TICKS = 10;
+export const SHUTDOWN_COST = 12;
+export const SHUTDOWN_TEMPERATURE_REDUCTION = 30;

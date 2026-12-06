@@ -14,6 +14,7 @@ export const CrewSeatState = schema({
   playerId: t.string().optional(),
   joinOrder: t.uint32().optional(),
   botOrigin: t.string<BotSeatOrigin>().optional(),
+  actionEligibleTicks: t.map('uint16'),
 }, 'CrewSeatState');
 
 export const CooperationRequestState = schema({

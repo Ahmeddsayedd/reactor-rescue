@@ -159,6 +159,8 @@ The summary lists seats in join order, with their public seat and player IDs, di
 
 Finalization creates one frozen snapshot per round and publishes a detached copy through the room schema. Later clock callbacks, rejected actions, and live roster changes leave the published summary intact. The room keeps it in memory through the ended phase and replay lobby. The next launch clears it and captures a new roster.
 
+The browser opens mission results when the synchronized phase becomes ended and waits for a summary with the same round ID. The summary supplies the outcome, final readings, score breakdown and participating crew. The connected host can select Play Again to send the replay intent for that round. Every client returns to the lobby when the server synchronizes the phase change.
+
 ## Bot decisions
 
 During an active round, the server can evaluate a bot seat against the current simulation. Cooling is a candidate from temperature 60. It has normal priority through 79 and becomes urgent at 80. Cooling requires at least 6 energy and an expired or absent seat cooling cooldown. The decision reports the expected reduction using the seat's assigned specialty, 12 for an Engineer and 10 for any other specialty.

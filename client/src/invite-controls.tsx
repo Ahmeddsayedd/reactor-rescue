@@ -2,13 +2,13 @@ import { useRef, useState, type FormEvent } from 'react';
 import { DEFAULT_CREW_SIZE, type CrewSize, type LobbyIntent } from '../../shared/src/multiplayer.ts';
 import { normalizeRoomCode } from '../../shared/src/room-code.ts';
 import { connectionProblem } from './connection-errors.ts';
-import { CrewRoster } from './crew-roster.tsx';
 import { createInviteLink, readInviteLink } from './invite-link.ts';
 import { LobbyControls } from './lobby-controls.tsx';
 import { ReactorActionControls } from './reactor-action-controls.tsx';
 import { ReactorDashboard } from './reactor-dashboard.tsx';
 import { createRoomConnection, useRoomConnection } from './room-connection.ts';
 import { DisplayNameForm, ShareInvite } from './room-identity.tsx';
+import { RoundResults } from './round-results.tsx';
 
 function isPending(status: ReturnType<typeof useRoomConnection>['status']) {
   return status === 'creating' || status === 'joining' || status === 'leaving';
@@ -21,13 +21,11 @@ export function InviteControls({ page }: { page: URL }) {
   const [roomCodeInput, setRoomCodeInput] = useState('');
   const [invalidCode, setInvalidCode] = useState(false);
   const nextLobbyRequest = useRef(0);
-  const [replayRequestId, setReplayRequestId] = useState<string>();
   const snapshot = useRoomConnection(connection);
 
   function sendLobbyIntent(intent: LobbyIntent) {
     const requestId = `lobby-${++nextLobbyRequest.current}`;
     if (connection.sendAction({ scope: 'lobby', requestId, intent })) {
-      if (intent.kind === 'replay') setReplayRequestId(requestId);
       return requestId;
     }
   }
@@ -55,12 +53,11 @@ export function InviteControls({ page }: { page: URL }) {
         </footer>
       </div>;
     }
+    if (state?.phase === 'ended') {
+      return <RoundResults key={state.roundId} snapshot={snapshot} connection={connection} onReplay={sendLobbyIntent} />;
+    }
     const localSeat = snapshot.seatId ? state?.crew[snapshot.seatId] : undefined;
-    const endedRoundId = state?.phase === 'ended' ? state.roundId : undefined;
     const acknowledgement = snapshot.lastActionAcknowledgement;
-    const rejection = state?.phase === 'ended' && acknowledgement?.result === 'rejected' && acknowledgement.requestId === replayRequestId
-      ? acknowledgement.code : undefined;
-    const isHost = !!localSeat?.connected && snapshot.seatId === state?.hostSeatId;
     return <div className="invite-controls">
       <p className="crew-local-identity" role="status">
         {localSeat ? <>You are <strong>{localSeat.displayName}</strong></> : 'Connected. Waiting to confirm your seat.'}
@@ -70,17 +67,8 @@ export function InviteControls({ page }: { page: URL }) {
         : <p role="status">Waiting for the room code.</p>}
       {localSeat && state?.phase === 'lobby' && <DisplayNameForm key={snapshot.seatId} displayName={localSeat.displayName}
         acknowledgement={acknowledgement} onSave={(displayName) => sendLobbyIntent({ kind: 'set-display-name', displayName })} />}
-      {state?.phase === 'lobby' ? <LobbyControls room={state} localSeatId={snapshot.seatId}
-        connection={connection} onAction={sendLobbyIntent} />
-        : state && <CrewRoster room={state} localSeatId={snapshot.seatId} />}
-      {state?.phase === 'ended' && <>
-        <p role="status">Round ended.</p>
-        {isHost && endedRoundId && <button type="button"
-          onClick={() => sendLobbyIntent({ kind: 'replay', roundId: endedRoundId })}>Return to lobby</button>}
-      </>}
-      {rejection && <p role="alert">{rejection === 'host-required'
-        ? 'Only the current host can return the crew to the lobby.'
-        : 'Could not return this round to the lobby.'}</p>}
+      {state?.phase === 'lobby' && <LobbyControls room={state} localSeatId={snapshot.seatId}
+        connection={connection} onAction={sendLobbyIntent} />}
       <button type="button" onClick={() => void connection.leave()}>Leave room</button>
     </div>;
   }

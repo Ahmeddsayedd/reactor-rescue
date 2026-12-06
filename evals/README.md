@@ -1,6 +1,6 @@
 # Agent evaluations
 
-The runner discovers immediate child directories with lowercase, hyphen-separated IDs. The repository currently ships the runner and its tests. The issue-start, prepare-PR, and game-rule evaluations belong to #111, #112, and #113. Real model trials belong to #115.
+The runner discovers immediate child directories with lowercase, hyphen-separated IDs. The [issue-start evaluation](issue-start/README.md) is available. The prepare-PR and game-rule evaluations belong to #112 and #113. Real model trials belong to #115.
 
 ```text
 evals/

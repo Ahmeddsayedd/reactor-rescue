@@ -582,6 +582,73 @@ h1 span {
   align-items: end;
 }
 
+.dashboard-actions,
+.dashboard-action-grid,
+.dashboard-cooperation {
+  display: grid;
+  gap: 0.85rem;
+}
+
+.dashboard-actions header p,
+.dashboard-action-feedback {
+  margin: 0.35rem 0 0;
+}
+
+.dashboard-action-feedback:empty {
+  display: none;
+}
+
+.dashboard-action-feedback,
+.dashboard-cooperation-prompt {
+  padding: 0.55rem 0.75rem;
+  border-inline-start: 2px solid var(--signal);
+  background: #10232b;
+}
+
+.dashboard-action-grid {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+}
+
+.dashboard-cooperation {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 25rem), 1fr));
+}
+
+.dashboard-cooperation h3 {
+  margin: 0;
+}
+
+.dashboard-action {
+  display: grid;
+  align-content: start;
+  gap: 0.45rem;
+  padding: 0.75rem;
+  border: 1px solid #33525d;
+  border-radius: 0.55rem;
+  background: #101924;
+}
+
+.dashboard-action[data-specialized] {
+  border-color: var(--signal);
+}
+
+.dashboard-action button {
+  min-height: 44px;
+  text-align: start;
+}
+
+.dashboard-action p {
+  margin: 0.25rem 0;
+  color: #c4d2e0;
+  font-size: 0.85rem;
+  line-height: 1.4;
+}
+
+.dashboard-specialty,
+.dashboard-action .dashboard-action-availability {
+  color: var(--signal);
+  font-size: 0.8rem;
+}
+
 .reactor {
   display: grid;
   place-items: center;

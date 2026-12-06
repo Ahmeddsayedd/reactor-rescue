@@ -1,4 +1,4 @@
-import { useId } from 'react';
+import { useId, type ReactNode } from 'react';
 import type { StationIncidentKind } from '../../shared/src/multiplayer.ts';
 import { CrewRoster } from './crew-roster.tsx';
 import type { RoomSnapshot } from './room-connection.ts';
@@ -65,7 +65,7 @@ function RoundStatus({ room }: { room: RoomSnapshot }) {
   </section>;
 }
 
-export function ReactorDashboard({ room, localSeatId }: { room: RoomSnapshot; localSeatId?: string }) {
+export function ReactorDashboard({ room, localSeatId, children }: { room: RoomSnapshot; localSeatId?: string; children?: ReactNode }) {
   const { temperature, energy, integrity, durationTicks, elapsedTicks } = room;
   // Warning boundaries are the documented deadline targets. Critical boundaries mark active damage or failure.
   return <>
@@ -90,6 +90,7 @@ export function ReactorDashboard({ room, localSeatId }: { room: RoomSnapshot; lo
           critical={integrity === 0} warning={integrity < 60} />
       </div>
     </section>
+    {children}
     <div className="dashboard-details">
       <RoundStatus room={room} />
       <CrewRoster room={room} localSeatId={localSeatId} />

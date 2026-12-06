@@ -179,6 +179,12 @@ export class ReactorRescueRoom extends Room<{ state: SynchronizedRoomState }> {
       this.state.energy = simulation.readings.energy;
       this.state.integrity = simulation.readings.integrity;
       this.#publishCooperation(simulation);
+      if (source) {
+        const seat = this.state.crew.get(source.seatId);
+        for (const [kind, tick] of simulation.cooldownsBySeat.get(source.seatId) ?? []) {
+          seat?.actionEligibleTicks.set(kind, tick);
+        }
+      }
     }
     return rejection;
   }
@@ -347,6 +353,7 @@ export class ReactorRescueRoom extends Room<{ state: SynchronizedRoomState }> {
     this.state.emergencyShutdownUsed = false;
     this.state.emergencyShutdownRequest = undefined;
     this.state.reactorEvents.clear();
+    for (const seat of this.state.crew.values()) seat.actionEligibleTicks.clear();
   }
 
   #advanceRound(roundId: string) {

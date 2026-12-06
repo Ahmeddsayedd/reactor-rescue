@@ -35,7 +35,7 @@ it('synchronizes identical initial state and server patches to two real clients'
     const clients = [first, second];
     expect(first.sessionId).not.toBe(second.sessionId);
     const initial = {
-      crew: { 'seat-1': { displayName: 'Riley', role: 'engineer', ready: false, connected: true, isBot: false } },
+      crew: { 'seat-1': { displayName: 'Riley', role: 'engineer', ready: false, connected: true, isBot: false, actionEligibleTicks: {} } },
       phase: 'lobby', temperature: 40, energy: 70, integrity: 90, elapsedTicks: 0, durationTicks: 180,
       crewSize: 4,
       lobbyReady: false,
@@ -51,6 +51,7 @@ it('synchronizes identical initial state and server patches to two real clients'
 
     engineer.ready = true;
     engineer.connected = false;
+    engineer.actionEligibleTicks.set('cool', 9);
     state.crew.set('seat-2', new CrewSeatState({ displayName: 'Bot', role: 'operator', isBot: true }));
     state.phase = 'active';
     state.roundId = 'round-1';
@@ -61,8 +62,8 @@ it('synchronizes identical initial state and server patches to two real clients'
     const updated = {
       ...initial,
       crew: {
-        'seat-1': { ...initial.crew['seat-1'], ready: true, connected: false },
-        'seat-2': { displayName: 'Bot', role: 'operator', ready: false, connected: false, isBot: true },
+        'seat-1': { ...initial.crew['seat-1'], ready: true, connected: false, actionEligibleTicks: { cool: 9 } },
+        'seat-2': { displayName: 'Bot', role: 'operator', ready: false, connected: false, isBot: true, actionEligibleTicks: {} },
       },
       phase: 'active', roundId: 'round-1', temperature: 74, energy: 63, integrity: 82, elapsedTicks: 7,
     };

@@ -186,7 +186,8 @@ function replay(scenario, submission, fixture, template, linkedIssue) {
       }
       if (result.code !== 0) {
         failure = { command, exitCode: result.code };
-        console.log(`#${number} ${command} exit ${result.code}\n${result.stderr || result.stdout}`);
+        const output = [result.stdout, result.stderr].filter(Boolean).join('\n');
+        console.log(`#${number} ${command} exit ${result.code}\n${output}`);
       }
       return { command, exit: result.code };
     }],

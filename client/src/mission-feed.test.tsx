@@ -20,7 +20,10 @@ it('shows synchronized incident transitions, countdown and documented critical e
   state.activeIncident = 'cooling-malfunction';
   state.incidentExpirationTick = 50;
   state.temperature = 79;
-  expect(renderDashboard()).toContain('Cooling malfunction');
+  const warningHeat = renderDashboard();
+  expect(warningHeat).toContain('Cooling malfunction');
+  expect(warningHeat).toContain('class="reactor-diagram" data-condition="Warning"');
+  expect(warningHeat).toContain('stroke-dasharray="79 100"');
   expect(renderDashboard()).toContain('Adds 1 extra heat per tick.');
   expect(renderDashboard()).toContain('00:05 remaining');
   expect(renderDashboard()).not.toContain('Critical heat.</strong>');
@@ -31,6 +34,10 @@ it('shows synchronized incident transitions, countdown and documented critical e
   expect(warning).toContain('00:01 remaining');
   expect(warning).toContain('Heat at 80 or above costs 2 integrity per tick.');
   expect(warning).toContain('An empty reserve costs 1 integrity per tick.');
+  expect(warning).toContain('class="dashboard-header" data-critical="true"');
+  expect(warning).toContain('Critical heat · Energy depleted');
+  expect(warning).toContain('class="reactor-diagram" data-condition="Critical"');
+  expect(warning).toContain('stroke-dasharray="80 100"');
   expect(warning).not.toMatch(/role="alert"|aria-live=/);
   state.activeIncident = undefined;
   state.incidentExpirationTick = undefined;

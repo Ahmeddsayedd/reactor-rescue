@@ -1,5 +1,6 @@
 import { useId, useRef, useState } from 'react';
 import type { RoundIntent } from '../../shared/src/multiplayer.ts';
+import { SHUTDOWN_MINIMUM_TEMPERATURE } from '../../shared/src/reactor-actions.ts';
 import { roleLabels } from './crew-roster.tsx';
 import { MissionFeed, MISSION_FEED_LIMIT, type ActionFeedback } from './mission-feed.tsx';
 import type { createRoomConnection, useRoomConnection } from './room-connection.ts';
@@ -8,22 +9,42 @@ import { actionLabels, getRoundActions, prepareRoundSubmission, rejectionMessage
 type ConnectedSnapshot = Extract<ReturnType<typeof useRoomConnection>, { status: 'connected' }>;
 type ActionCard = ReturnType<typeof getRoundActions>['basic'][number];
 
-function ActionControl({ action, locked, onAction }: {
+const actionAppearance = {
+  cool: ['cooling', 'M12 3v18M4.2 7.5l15.6 9M4.2 16.5l15.6-9'],
+  'route-power': ['power', 'M13 2 5 13h6l-1 9 9-12h-6l1-8Z'],
+  repair: ['repair', 'M9 4h6v5h5v6h-5v5H9v-5H4V9h5Z'],
+  'request-coordinated-repair': ['cooperation', 'M4 12h16M12 4v16M4 8V4h4m8 0h4v4m0 8v4h-4m-8 0H4v-4'],
+  'confirm-coordinated-repair': ['cooperation', 'm4 12 5 5L20 6'],
+  'arm-emergency-shutdown': ['emergency', 'M12 3 2 21h20L12 3Zm0 6v5m0 3v1'],
+  'confirm-emergency-shutdown': ['emergency', 'M12 3v9m-4-7a8 8 0 1 0 8 0'],
+} satisfies Record<RoundIntent['kind'], [string, string]>;
+
+function ActionControl({ action, locked, pending, criticalHeat, onAction }: {
   action: ActionCard;
   locked: boolean;
+  pending: boolean;
+  criticalHeat: boolean;
   onAction: (intent: RoundIntent) => void;
 }) {
   const descriptionId = useId();
   const { intent, label, cost, effect, cooldown, cooldownStatus, specialized, unavailable } = action;
-  return <div className="dashboard-action" data-specialized={specialized || undefined}>
-    {specialized && <strong className="dashboard-specialty">Your specialty bonus</strong>}
-    <button type="button" aria-describedby={descriptionId} disabled={locked || !!unavailable || !intent}
-      onClick={() => intent && onAction(intent)}>{label}</button>
+  const [system, icon] = actionAppearance[action.kind];
+  const disabled = locked || !!unavailable || !intent;
+  const state = pending ? 'pending' : cooldownStatus ? 'cooldown' : disabled ? 'disabled'
+    : system === 'emergency' && criticalHeat ? 'critical' : 'available';
+  return <div className="dashboard-action" data-system={system} data-state={state} data-specialized={specialized || undefined}>
+    <button type="button" aria-describedby={descriptionId} disabled={disabled}
+      onClick={() => intent && onAction(intent)}>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d={icon} /></svg>
+      {label}
+    </button>
     <div id={descriptionId}>
+      {specialized && <strong className="dashboard-specialty">Your specialty bonus</strong>}
       <p>{effect}</p>
       <p>{cost} energy · {typeof cooldown === 'number' ? `${cooldown}-tick cooldown` : cooldown}</p>
       {cooldownStatus && cooldownStatus !== unavailable && <p>{cooldownStatus}</p>}
-      <p className="dashboard-action-availability">{unavailable ?? (locked ? 'Waiting for server' : 'Available')}</p>
+      <p className="dashboard-action-availability">{pending ? 'Pending server response' : unavailable
+        ?? (locked ? 'Waiting for server' : state === 'critical' ? 'Available at critical heat' : 'Available')}</p>
     </div>
   </div>;
 }
@@ -84,7 +105,9 @@ export function ReactorActionControls({ snapshot, connection }: {
   }
 
   const controls = (group: ActionCard[]) => group.map((action) =>
-    <ActionControl key={action.kind} action={action} locked={!!status?.pending || !!sendError} onAction={submit} />);
+    <ActionControl key={action.kind} action={action} locked={!!status?.pending || !!sendError}
+      pending={!!status?.pending && submitted?.request.intent.kind === action.kind}
+      criticalHeat={room.temperature >= SHUTDOWN_MINIMUM_TEMPERATURE} onAction={submit} />);
 
   return <section className="dashboard-actions" aria-labelledby="reactor-actions-title">
     <header>
@@ -96,13 +119,13 @@ export function ReactorActionControls({ snapshot, connection }: {
     </p>
     <div className="dashboard-action-grid">{controls(actions.basic)}</div>
     <div className="dashboard-cooperation">
-      <section className="dashboard-card" aria-labelledby="repair-controls-title">
+      <section className="dashboard-card" aria-labelledby="repair-controls-title" data-request-open={!!room.coordinatedRepairRequest}>
         <h3 id="repair-controls-title">Coordinated repair</h3>
         <p>Required to win. One crew seat requests the repair and a different seat assists before the window closes.</p>
         {room.coordinatedRepairRequest && <CooperationPrompt request={room.coordinatedRepairRequest} room={room} localSeatId={seatId} />}
         <div className="dashboard-action-grid">{controls(actions.repair)}</div>
       </section>
-      <section className="dashboard-card" aria-labelledby="shutdown-controls-title">
+      <section className="dashboard-card" aria-labelledby="shutdown-controls-title" data-request-open={!!room.emergencyShutdownRequest}>
         <h3 id="shutdown-controls-title">Emergency shutdown</h3>
         <p>One use per round. A different crew seat must confirm while the reactor is at critical heat.</p>
         {room.emergencyShutdownRequest && <CooperationPrompt request={room.emergencyShutdownRequest} room={room} localSeatId={seatId} />}

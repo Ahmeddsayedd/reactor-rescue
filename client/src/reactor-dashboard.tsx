@@ -1,21 +1,19 @@
 import { useId, type ReactNode } from 'react';
 import { CrewRoster } from './crew-roster.tsx';
+import { CRITICAL_HEAT, reactorConditions, type ResourceCondition } from './reactor-condition.ts';
+import { ReactorCore } from './reactor-core.tsx';
 import { stationIncidents } from './reactor-incidents.ts';
 import type { RoomSnapshot } from './room-connection.ts';
 import { formatRoundTime } from './round-time.ts';
 
-const CRITICAL_HEAT = 80;
-
-function ResourceIndicator({ label, resource, value, critical, warning }: {
+function ResourceIndicator({ label, resource, value, condition }: {
   label: string;
   resource: 'temperature' | 'energy' | 'integrity';
   value: number;
-  critical: boolean;
-  warning: boolean;
+  condition: ResourceCondition;
 }) {
   const labelId = useId();
   const conditionId = useId();
-  const condition = critical ? 'Critical' : warning ? 'Warning' : 'Stable';
   return <article className="dashboard-card resource-card" data-resource={resource} data-condition={condition}>
     <div className="resource-heading">
       <h3 id={labelId}>{label}</h3>
@@ -77,12 +75,16 @@ function ReactorAlerts({ room }: { room: RoomSnapshot }) {
 
 export function ReactorDashboard({ room, localSeatId, children }: { room: RoomSnapshot; localSeatId?: string; children?: ReactNode }) {
   const { temperature, energy, integrity, durationTicks, elapsedTicks } = room;
-  // Warning boundaries are the documented deadline targets. Critical boundaries mark active damage or failure.
+  const conditions = reactorConditions(room);
+  const warnings = [conditions.temperature === 'Critical' && 'Critical heat', conditions.energy === 'Critical' && 'Energy depleted',
+    conditions.integrity === 'Critical' && 'Integrity depleted'].filter(Boolean).join(' · ');
+  const coreCondition = warnings ? 'Critical' : Object.values(conditions).includes('Warning') ? 'Warning' : 'Stable';
   return <>
-    <header className="dashboard-header">
+    <header className="dashboard-header" data-critical={!!warnings}>
       <div>
         <p className="tagline">Round in progress</p>
         <h1>Reactor dashboard</h1>
+        {warnings && <p className="dashboard-header-warning">{warnings}</p>}
       </div>
       <div className="dashboard-clock" role="timer" aria-labelledby="round-clock-label">
         <span id="round-clock-label">Round time remaining</span>
@@ -91,20 +93,23 @@ export function ReactorDashboard({ room, localSeatId, children }: { room: RoomSn
     </header>
     <section className="dashboard-telemetry" aria-labelledby="reactor-telemetry-title">
       <h2 id="reactor-telemetry-title">Reactor telemetry</h2>
+      <ReactorCore temperature={temperature} condition={coreCondition} />
       <div className="dashboard-resources">
         <ResourceIndicator label="Reactor temperature" resource="temperature" value={temperature}
-          critical={temperature >= CRITICAL_HEAT} warning={temperature > 65} />
+          condition={conditions.temperature} />
         <ResourceIndicator label="Energy reserves" resource="energy" value={energy}
-          critical={energy === 0} warning={energy < 20} />
+          condition={conditions.energy} />
         <ResourceIndicator label="System integrity" resource="integrity" value={integrity}
-          critical={integrity === 0} warning={integrity < 60} />
+          condition={conditions.integrity} />
       </div>
     </section>
     <ReactorAlerts room={room} />
-    {children}
-    <div className="dashboard-details">
-      <RoundStatus room={room} />
-      <CrewRoster room={room} localSeatId={localSeatId} />
+    <div className="dashboard-workspace">
+      {children}
+      <div className="dashboard-details">
+        <RoundStatus room={room} />
+        <CrewRoster room={room} localSeatId={localSeatId} />
+      </div>
     </div>
   </>;
 }

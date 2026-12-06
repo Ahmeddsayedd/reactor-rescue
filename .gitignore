@@ -12,3 +12,5 @@ coverage/
 *.pfx
 *.p12
 .aws/
+/evals/.artifacts/
+/evals/*.local.json

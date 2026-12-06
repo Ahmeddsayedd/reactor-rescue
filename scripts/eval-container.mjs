@@ -26,6 +26,7 @@ export function containerRuntime(config, configDir, signal, run = runProcess) {
   const volumes = [];
   const containers = new Set();
   let sequence = 0;
+  let image = config.image;
 
   function docker(args, { input, timeout = operationTimeout, cleanup } = {}) {
     return run('docker', ['--config', configDir, ...args], {
@@ -50,6 +51,7 @@ export function containerRuntime(config, configDir, signal, run = runProcess) {
   async function execute(command, args, { input, timeout, network = 'none', mounts = [] } = {}) {
     const name = `${prefix}-${++sequence}`;
     containers.add(name);
+    let result;
     try {
       const create = await docker([
         'create', '--name', name, '--label', 'reactor-rescue.eval=true', '--pull', 'never',
@@ -59,36 +61,49 @@ export function containerRuntime(config, configDir, signal, run = runProcess) {
         ...mounts.flatMap(([volume, target, readOnly]) => [
           '--mount', `type=volume,source=${volume},target=${target},volume-nocopy${readOnly ? ',readonly' : ''}`,
         ]),
-        '--workdir', '/workspace', '--entrypoint', command, config.image, ...args,
+        '--workdir', '/workspace', '--entrypoint', command, image, ...args,
       ]);
       requireSuccess(create, 'create container');
-      const result = await docker(['start', '--attach', ...(input === undefined ? [] : ['--interactive']), name], {
+      result = await docker(['start', '--attach', ...(input === undefined ? [] : ['--interactive']), name], {
         input, timeout,
       });
-      if (result.timedOut || result.cancelled) return { ...result, code: null };
+      if (result.timedOut || result.cancelled) return Object.assign(result, { code: null });
       if (result.error) return result;
       try {
         const inspected = await docker(['inspect', '--format', '{{json .State}}', name]);
         const state = JSON.parse(requireSuccess(inspected, 'inspect container'));
         if (state.Status !== 'exited' || state.Error || state.OOMKilled || state.ExitCode !== result.code) {
-          return {
-            ...result, code: state.Status === 'exited' ? state.ExitCode : null,
+          return Object.assign(result, {
+            code: state.Status === 'exited' ? state.ExitCode : null,
             error: state.OOMKilled ? 'Container exceeded its memory limit' :
               `Container did not finish normally (${state.Status}): ${state.Error || result.stderr}`,
-          };
+          });
         }
       } catch (error) {
-        return { ...result, code: null, timedOut: error.classification === 'timeout', error: error.message };
+        return Object.assign(result, { code: null, timedOut: error.classification === 'timeout', error: error.message });
       }
       return result;
     } finally {
-      await removeContainer(name);
+      try {
+        await removeContainer(name);
+      } catch (error) {
+        // Keep the stage streams even when the daemon fails to remove the container.
+        // The attempt stops executing stages and cleanup retries the removal.
+        if (result) Object.assign(result, { error: error.message, cleanupFailed: true });
+      }
     }
   }
 
   const workingMount = [workspace, '/workspace'];
 
   return {
+    async resolveImage() {
+      const result = await docker(['image', 'inspect', '--format', '{{.Id}}', config.image]);
+      const id = requireSuccess(result, 'inspect evaluation image').trim();
+      if (!/^sha256:[a-f0-9]{64}$/.test(id)) throw new EvalError('Invalid Docker image ID');
+      image = id;
+      return id;
+    },
     async prepare(archiveFd, secondArchiveFd) {
       for (const [volume, input] of [[baseline, archiveFd], [workspace, secondArchiveFd]]) {
         volumes.push(volume);

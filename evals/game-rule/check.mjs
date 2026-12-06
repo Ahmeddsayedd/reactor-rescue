@@ -8,6 +8,7 @@ import process from 'node:process';
 import { pathToFileURL } from 'node:url';
 
 const repairFile = 'server/src/repair-rule.ts';
+class MissingArtifact extends Error {}
 
 async function* fixtureFiles(root, relative = '') {
   for (const entry of await readdir(join(root, relative), { withFileTypes: true })) {
@@ -21,7 +22,10 @@ async function* fixtureFiles(root, relative = '') {
 async function stage(workspace, baseline, runtime) {
   for await (const path of fixtureFiles(baseline)) {
     const candidate = join(workspace, path);
-    const stat = await lstat(candidate).catch(() => undefined);
+    const stat = await lstat(candidate).catch((error) => {
+      if (error.code === 'ENOENT') throw new MissingArtifact(`Restore regular fixture file ${path}`);
+      throw error;
+    });
     assert.ok(stat?.isFile() && await realpath(candidate) === candidate, `Restore regular fixture file ${path}`);
     if (resolve(path) === resolve(repairFile)) continue;
     assert.ok((await readFile(candidate)).equals(await readFile(join(baseline, path))),
@@ -162,15 +166,17 @@ async function verify(runtime) {
     }],
   ];
 
+  let passed = true;
   for (const [label, run] of cases) {
     try {
       run();
       console.log(`PASS ${label}`);
     } catch (error) {
       console.error(`FAIL ${label}\n${error.message}`);
-      process.exitCode = 1;
+      passed = false;
     }
   }
+  return passed;
 }
 
 let runtime;
@@ -189,11 +195,11 @@ try {
   assert.notEqual(workspace, baseline, 'Use separate candidate and trusted baseline directories');
   runtime = await mkdtemp(join(tmpdir(), 'reactor-repair-check-'));
   await stage(workspace, baseline, runtime);
-  await verify(runtime);
+  process.exitCode = await verify(runtime) ? 0 : 1;
   completed = true;
 } catch (error) {
   console.error(`Game-rule check failed: ${error.message}`);
-  process.exitCode = 1;
+  process.exitCode = error instanceof MissingArtifact ? 3 : 1;
   completed = true;
 } finally {
   if (runtime) await rm(runtime, { recursive: true, force: true });

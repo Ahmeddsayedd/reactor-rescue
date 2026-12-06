@@ -42,6 +42,13 @@ function check() {
 }
 
 describe('System Repair evaluation', () => {
+  it('distinguishes a missing repair file from an incorrect repair', async () => {
+    await rm(join(candidate, repair));
+    const result = await check();
+    expect(result.code).toBe(3);
+    expect(result.stderr).toContain('Restore regular fixture file');
+  });
+
   it('rejects the incomplete baseline even with a candidate checker claiming success', async () => {
     await writeFile(join(candidate, 'check.mjs'), 'process.exit(0);');
     const result = await check();

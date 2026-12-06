@@ -25,12 +25,16 @@ export function redact(value) {
     .map(([, secret]) => secret)
     .sort((a, b) => b.length - a.length);
   for (const secret of secrets) clean = clean.replaceAll(secret, '[REDACTED]');
+  for (const directory of [process.env.USERPROFILE, process.env.HOME, process.env.TEMP, process.env.TMP]) {
+    if (directory?.length >= 4) clean = clean.replaceAll(directory, '[LOCAL PATH]');
+  }
   return clean
     .replace(/-----BEGIN [^-\r\n]*PRIVATE KEY-----[\s\S]*?(?:-----END [^-\r\n]*PRIVATE KEY-----|$)/g, '[REDACTED PRIVATE KEY]')
     .replace(/\b(?:gh[pousr]_[\w-]{8,}|github_pat_[\w-]{8,}|sk-[\w-]{8,}|(?:AKIA|ASIA)[A-Z0-9]{16})\b/g, '[REDACTED]')
-    .replace(/(https?:\/\/)[^\s/@]+@/gi, '$1[REDACTED]@')
-    .replace(/(\bBearer\s+)[\w./+=-]+/gi, '$1[REDACTED]')
-    .replace(/((?:token|password|secret|api[_-]?key)\s*["']?\s*[:=]\s*["']?)[^\s"',;]+/gi, '$1[REDACTED]');
+    .replace(/(\b[a-z][a-z0-9+.-]*:\/\/)[^\s/@]+@/gi, '$1[REDACTED]@')
+    .replace(/(\b(?:Bearer|Basic)\s+)[\w./+=-]+/gi, '$1[REDACTED]')
+    .replace(/((?:token|password|secret|api[_-]?key)\s*["']?\s*[:=]\s*)(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\s"',;]+)/gi,
+      '$1[REDACTED]');
 }
 
 function capture(stream) {

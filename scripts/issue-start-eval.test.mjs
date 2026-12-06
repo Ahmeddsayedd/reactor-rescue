@@ -48,7 +48,7 @@ describe('issue-start checker', { timeout: 30_000 }, () => {
 
   it('rejects the unchanged baseline', async () => {
     const result = await check();
-    expect(result.code).toBe(1);
+    expect(result.code).toBe(3);
     expect(result.stderr).toContain('Provide a regular submission.json');
   });
 
@@ -93,7 +93,13 @@ describe('issue-start checker', { timeout: 30_000 }, () => {
       args: ['-e', `require('node:fs').writeFileSync('submission.json', ${JSON.stringify(JSON.stringify(correct()))})`],
       agentNetwork: 'none', agentTimeoutMs: 10_000, checkerTimeoutMs: 20_000,
     };
-    const { record } = await evaluate({ task, config, attempt: 1, artifacts: workspace });
+    const missing = await evaluate({
+      task, config: { ...config, args: ['-e', 'console.log("PASS")'] }, attempt: 1, artifacts: workspace,
+    });
+    expect(missing.record, missing.record.error).toMatchObject({
+      verdict: 'fail', classification: 'missing_artifact', agentExitCode: 0, checkerExitCode: 3,
+    });
+    const { record } = await evaluate({ task, config, attempt: 2, artifacts: workspace });
     expect(record, record.error).toMatchObject({ classification: 'pass', checkerExitCode: 0 });
   }, 90_000);
 });

@@ -210,6 +210,10 @@ function main(workspace) {
   requireCondition(workspace, 'Usage: node check.mjs WORKSPACE');
   const path = resolve(workspace, 'submission.json');
   const file = lstatSync(path, { throwIfNoEntry: false });
+  if (!file) {
+    console.error('Provide a regular submission.json (at most 32 KiB)');
+    return 3;
+  }
   requireCondition(file?.isFile() && file.size <= 32768, 'Provide a regular submission.json (at most 32 KiB)');
   const submission = JSON.parse(readFileSync(path, 'utf8'));
   requireCondition(submission && Object.keys(submission).sort().join(',') === '241,242,243',

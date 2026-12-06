@@ -29,10 +29,16 @@ Submit the repository and public game URLs per the official instructions. GitHub
 | H5 | 5/5 | GitHub's effective branch rules and ruleset API confirm active [Protect main](https://github.com/Ahmeddsayedd/reactor-rescue/rules/28340904), default branch only, with no bypass actors. It requires PRs, resolved threads and an up-to-date branch with Project validation, Dependency audit, Secret scanning, Commit validation and Human acceptance. It blocks force pushes and deletion. |
 | H6 | 3/3 | Two issue forms under `.github/ISSUE_TEMPLATE/` and `.github/pull_request_template.md`. |
 | H7 | 5/5 | Three reusable `.claude/skills/<name>/SKILL.md` workflows for starting issues, preparing PRs and implementing game rules. The minimum is two. |
-| H8 | 0/4 | `.github/workflows/guardrails.yml` invokes `scripts/check-commits.mjs --github` to enforce PR linkage, branch naming and commit format. Trusted-main `human-acceptance.yml` publishes the Project 1 acceptance decision on the PR head. The evaluator searches workflow text for `commitlint`, `conventional`, `commit-?msg` or `Refs #`, or recognizes specific Git hooks, agent hooks or commitlint config. The existing controls missed those patterns. Track the detection gap for follow-up and keep the controls enforced. |
+| H8 | 0/4 | `.github/workflows/guardrails.yml` invokes `scripts/check-commits.mjs --github` to enforce PR linkage, branch naming and commit format. Trusted-main `human-acceptance.yml` publishes the Project 1 acceptance decision on the PR head. The evaluator searches workflow text for `commitlint`, `conventional`, `commit-?msg` or `Refs #`, or recognizes specific Git hooks, agent hooks or commitlint config. The controls missed those patterns at the sampled revision. See the [H8 follow-up](#h8-detection-follow-up). |
 | H9 | 0/5 | No tracked `evals/<task>/task.md` and checker pairs. |
 | H10 | 0/4 | Root `HARNESS.md` is absent. |
 | H11 | 4/4 | `.github/workflows/security.yml` runs dependency audit at the high threshold and a full-history Gitleaks scan with redacted output on PRs and main pushes. Both jobs are required and succeeded on the sampled SHA. `CLAUDE.md` documents remediation and escalation. Code scanning is optional in the assignment. |
+
+### H8 detection follow-up
+
+[Issue #185](https://github.com/Ahmeddsayedd/reactor-rescue/issues/185) names the existing step **Validate Conventional Commits and Refs # issue linkage**. The description matches the validator's subject syntax and its requirement for a standalone issue reference matching the branch and linked PR. The job still reports **Commit validation**, and the workflow continues to run the same validator.
+
+The full unchanged evaluator returned **H8 0/4** on public `main` at `7dda7802a9eb110245c761ab5693999e1b005189`. Calling the unchanged evaluator's exported `score` function with the actual base tree and workflow files reproduced **0/4**. With the candidate workflow files it returned **H8 4/4** with the detail `commit check in CI`. The public CLI reads the default branch and offers no PR-ref input. The candidate result verifies detection locally. A public result for the correction requires a run after it lands on `main`.
 
 ## Workflow and delivery evidence
 

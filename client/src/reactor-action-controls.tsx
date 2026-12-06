@@ -2,6 +2,7 @@ import { useId, useRef, useState } from 'react';
 import type { RoundIntent } from '../../shared/src/multiplayer.ts';
 import { SHUTDOWN_MINIMUM_TEMPERATURE } from '../../shared/src/reactor-actions.ts';
 import { roleLabels } from './crew-roster.tsx';
+import { FocusableButton } from './focusable-button.tsx';
 import { MissionFeed, MISSION_FEED_LIMIT, type ActionFeedback } from './mission-feed.tsx';
 import type { createRoomConnection, useRoomConnection } from './room-connection.ts';
 import { actionLabels, getRoundActions, prepareRoundSubmission, rejectionMessage, roundActionReply, submissionStatus, type RoundSubmission } from './round-actions.ts';
@@ -33,11 +34,11 @@ function ActionControl({ action, locked, pending, criticalHeat, onAction }: {
   const state = pending ? 'pending' : cooldownStatus ? 'cooldown' : disabled ? 'disabled'
     : system === 'emergency' && criticalHeat ? 'critical' : 'available';
   return <div className="dashboard-action" data-system={system} data-state={state} data-specialized={specialized || undefined}>
-    <button type="button" aria-describedby={descriptionId} disabled={disabled}
+    <FocusableButton type="button" aria-describedby={descriptionId} disabled={disabled}
       onClick={() => intent && onAction(intent)}>
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d={icon} /></svg>
       {label}
-    </button>
+    </FocusableButton>
     <div id={descriptionId}>
       {specialized && <strong className="dashboard-specialty">Your specialty bonus</strong>}
       <p>{effect}</p>

@@ -20,7 +20,7 @@ function ResourceIndicator({ label, resource, value, condition }: {
       <span className="resource-condition" id={conditionId}>{condition}</span>
     </div>
     <p className="resource-reading" aria-hidden="true">{value}<span> / 100</span></p>
-    <meter min={0} max={100} value={value} aria-labelledby={labelId} aria-describedby={conditionId} />
+    <meter min={0} max={100} value={value} aria-labelledby={labelId} aria-describedby={conditionId} aria-valuetext={`${value} out of 100`} />
   </article>;
 }
 
@@ -83,7 +83,7 @@ export function ReactorDashboard({ room, localSeatId, children }: { room: RoomSn
     <header className="dashboard-header" data-critical={!!warnings}>
       <div>
         <p className="tagline">Round in progress</p>
-        <h1>Reactor dashboard</h1>
+        <h1 id="reactor-dashboard-title" tabIndex={-1}>Reactor dashboard</h1>
         {warnings && <p className="dashboard-header-warning">{warnings}</p>}
       </div>
       <div className="dashboard-clock" role="timer" aria-labelledby="round-clock-label">

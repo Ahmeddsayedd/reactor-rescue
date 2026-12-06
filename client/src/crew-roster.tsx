@@ -1,4 +1,5 @@
 import type { PlayerRole } from '../../shared/src/multiplayer.ts';
+import { FocusableButton } from './focusable-button.tsx';
 import type { RoomSnapshot } from './room-connection.ts';
 
 export const roleLabels: Record<PlayerRole, string> = {
@@ -41,8 +42,8 @@ export function CrewRoster({ room, localSeatId, onRemoveBot, botControlsDisabled
             <span className="crew-seat-tag">{seat.isBot ? 'Bot' : 'Human'}</span>
             <span className="crew-seat-tag">{seat.isBot ? 'Server-controlled' : seat.connected ? 'Connected' : 'Disconnected'}</span>
             <span className="crew-seat-tag">{seat.ready ? 'Ready' : 'Not ready'}</span>
-            {seat.isBot && onRemoveBot && <button type="button" aria-label={`Remove ${seat.displayName}`} disabled={botControlsDisabled}
-              onClick={() => onRemoveBot(id)}>Remove</button>}
+            {seat.isBot && onRemoveBot && <FocusableButton type="button" aria-label={`Remove ${seat.displayName}`} disabled={botControlsDisabled}
+              onClick={() => onRemoveBot(id)}>Remove</FocusableButton>}
           </div>
         </li>;
       })}

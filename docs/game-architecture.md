@@ -199,6 +199,8 @@ The snapshot retains the 32 newest round events in sequence order. A fresh round
 
 The active dashboard shows incident modifiers beside the synchronized countdown and explains critical resource damage. Its mission feed shows up to ten entries drawn from public events and the local player's acknowledgements. Public entries display the server event tick, while private results display the last synchronized tick at receipt. The feed itself is quiet for assistive technology. The action feedback status announces local results.
 
+Keyboard focus moves to the destination heading when the room screen changes. Pending or unavailable action buttons retain focus and describe their state. The room status announces new incidents, critical heat exposure, cooperative requests from other seats, and the final outcome once per event or round. Countdown and meter updates remain available on demand.
+
 ## Example timelines
 
 The following values are measured after each tick and shown as temperature / energy / integrity.

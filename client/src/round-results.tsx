@@ -113,7 +113,7 @@ export function RoundResults({ snapshot, connection, onReplay }: {
   return <div className="mission-results" data-outcome={summary?.outcome.result}>
     <header className="results-header">
       <div>
-        <h1>Mission results</h1>
+        <h1 id="mission-results-title" tabIndex={-1}>Mission results</h1>
         {summary ? <>
           <p className="results-outcome">{summary.outcome.result === 'victory' ? 'Victory' : 'Defeat'}</p>
           <p>{reasons[summary.outcome.reason]}</p>
@@ -125,8 +125,8 @@ export function RoundResults({ snapshot, connection, onReplay }: {
       </div>}
     </header>
     <div className="results-replay">
-      {host ? <button className="results-replay-button" type="button" disabled={!summary || pending || !!snapshot.error}
-        onClick={playAgain}>Play Again</button>
+      {host ? <button className="results-replay-button" type="button" aria-disabled={!summary || pending || !!snapshot.error || undefined}
+        onClick={() => { if (!pending) playAgain(); }}>Play Again</button>
         : <p role="status">Waiting for the host to return the crew to the lobby.</p>}
       {host && pending && <p role="status">Returning the crew to the lobby…</p>}
       {rejection && <p role="alert">{rejection === 'host-required'

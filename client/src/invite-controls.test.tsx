@@ -47,9 +47,9 @@ it.each([
   const markup = renderEntry('/', snapshot);
   expect(markup).toContain(`role="status">${message}`);
   expect(markup.match(/aria-busy="true"/g)).toHaveLength(2);
-  expect(markup.match(/type="submit" disabled=""/g)).toHaveLength(2);
-  expect(markup).toMatch(/<select[^>]*disabled=""/);
-  expect(markup).toMatch(/<input[^>]*disabled=""/);
+  expect(markup.match(/type="submit" aria-disabled="true"/g)).toHaveLength(2);
+  expect(markup).toMatch(/<select[^>]*aria-disabled="true"/);
+  expect(markup).toMatch(/<input[^>]*readOnly=""/);
 });
 
 it.each(['room-full', 'room-unavailable', 'network-unavailable'] as const)(
@@ -58,7 +58,7 @@ it.each(['room-full', 'room-unavailable', 'network-unavailable'] as const)(
     const snapshot = { status: 'error', ...connectionProblem(errorCode) } as const;
     const markup = renderEntry('/', snapshot);
     expect(markup).toContain(`role="alert">${snapshot.error}`);
-    expect(markup).not.toContain('disabled=""');
+    expect(markup).not.toContain('aria-disabled="true"');
   },
 );
 
@@ -171,7 +171,7 @@ it('keeps the terminal screen visible while the matching summary synchronizes', 
   expect(markup).toContain('Copy room code');
   expect(markup).not.toContain('Copy invite link');
   expect(markup).not.toContain('Save name');
-  expect(markup).toMatch(/<button[^>]+disabled="">Play Again<\/button>/);
+  expect(markup).toMatch(/<button[^>]+aria-disabled="true">Play Again<\/button>/);
   expect(markup).toContain('Leave room');
 });
 
@@ -246,9 +246,9 @@ it('describes all specialties and marks the local selection and unavailable role
   expect(markup).toContain('Power routing restores 20 energy.');
   expect(markup).toContain('System repair restores 14 integrity.');
   expect(markup).toContain('10 ticks to confirm your coordinated repair requests and 9 to confirm emergency shutdown requests.');
-  expect(markup).toMatch(/aria-labelledby="specialty-engineer"[^>]*aria-pressed="true"[^>]*disabled=""/);
+  expect(markup).toMatch(/aria-labelledby="specialty-engineer"[^>]*aria-pressed="true"[^>]*aria-disabled="true"/);
   expect(markup).toContain('id="availability-engineer">Your specialty');
-  expect(markup).toMatch(/aria-labelledby="specialty-operator"[^>]*aria-pressed="false"[^>]*disabled=""/);
+  expect(markup).toMatch(/aria-labelledby="specialty-operator"[^>]*aria-pressed="false"[^>]*aria-disabled="true"/);
   expect(markup).toContain('id="availability-operator">Taken by Alex');
   expect(markup).toMatch(/aria-labelledby="specialty-technician"[^>]*aria-pressed="false">/);
   expect(markup).toContain('id="availability-technician">Available');
@@ -283,13 +283,13 @@ it('reflects synchronized bot ownership, readiness and a successful host launch'
     let markup = renderEntry('/', host.getSnapshot());
     expect(markup).toContain('Each human player must choose a specialty.');
     expect(markup).toMatch(/aria-describedby="ready-requirement"[^>]*>Ready<\/button>/);
-    expect(markup).toMatch(/aria-describedby="launch-status" disabled="">Start round/);
+    expect(markup).toMatch(/aria-describedby="launch-status" aria-disabled="true">Start round/);
     await act(host, { kind: 'add-bot' });
     await vi.waitFor(() => {
       const hostView = renderEntry('/', host.getSnapshot());
       const guestView = renderEntry('/', guest.getSnapshot());
       expect(hostView).toContain('aria-label="Remove Bot 3"');
-      expect(hostView).toMatch(/disabled="">Add bot<\/button>/);
+      expect(hostView).toMatch(/aria-disabled="true">Add bot<\/button>/);
       expect(guestView).toContain('3 of 3 seats occupied');
       expect(guestView).toContain('id="availability-engineer">Taken by Bot 3');
       expect(guestView).not.toContain('aria-label="Remove Bot 3"');
@@ -304,12 +304,12 @@ it('reflects synchronized bot ownership, readiness and a successful host launch'
     await vi.waitFor(() => {
       markup = renderEntry('/', host.getSnapshot());
       expect(markup).toContain('1 of 2 human players ready.');
-      expect(markup).toMatch(/aria-describedby="launch-status" disabled="">Start round/);
+      expect(markup).toMatch(/aria-describedby="launch-status" aria-disabled="true">Start round/);
     });
     await act(guest, { kind: 'select-role', role: 'commander' });
     await vi.waitFor(() => {
       expect(renderEntry('/', host.getSnapshot())).toContain('0 of 2 human players ready.');
-      expect(renderEntry('/', guest.getSnapshot())).toMatch(/aria-pressed="true" disabled="">Not ready<\/button>/);
+      expect(renderEntry('/', guest.getSnapshot())).toMatch(/aria-pressed="true" aria-disabled="true">Not ready<\/button>/);
     });
     await act(host, { kind: 'set-ready', ready: true });
     await act(guest, { kind: 'set-ready', ready: true });

@@ -36,13 +36,13 @@ export function DisplayNameForm({ displayName, acknowledgement, onSave }: Displa
   return <form className="crew-name-form" onSubmit={submit}>
     <label htmlFor="crew-display-name">Display name</label>
     <div className="room-field-actions">
-      <input id="crew-display-name" autoComplete="nickname" value={draft ?? displayName} disabled={!!pendingId}
+      <input id="crew-display-name" autoComplete="nickname" value={draft ?? displayName} readOnly={!!pendingId}
         aria-invalid={!!error || undefined} aria-describedby={error ? 'crew-display-name-error' : undefined}
         onChange={(event) => {
           setDraft(event.currentTarget.value);
           setError(undefined);
         }} />
-      <button type="submit" disabled={!!pendingId}>{pendingId ? 'Saving…' : 'Save name'}</button>
+      <button type="submit" aria-disabled={!!pendingId || undefined}>{pendingId ? 'Saving…' : 'Save name'}</button>
     </div>
     {error && <p id="crew-display-name-error" className="crew-name-error" role="alert">{error}</p>}
   </form>;

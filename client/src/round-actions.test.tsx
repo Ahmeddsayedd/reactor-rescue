@@ -67,7 +67,7 @@ it.each([
   state[field] = new CooperationRequestState({ id: 'server-request', requestingSeatId: 'local', lastEligibleTick: 10 });
   expect(render()).toContain('You opened this request.');
   expect(render()).toContain('Another crew seat must confirm your request.');
-  expect(render()).toMatch(new RegExp(`<button[^>]*disabled="">.*?</svg>${label}</button>`));
+  expect(render()).toMatch(new RegExp(`<button[^>]*aria-disabled="true">.*?</svg>${label}</button>`));
   expect(prepareRoundSubmission(snapshot(), 'live-round', 'confirm-1', intent)).toBeUndefined();
 
   state[field].requestingSeatId = 'other';

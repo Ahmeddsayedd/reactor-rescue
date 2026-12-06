@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { PLAYER_ROLES, type ActionRejectionCode, type LobbyIntent, type PlayerRole } from '../../shared/src/multiplayer.ts';
 import { CrewRoster, roleLabels } from './crew-roster.tsx';
+import { FocusableButton } from './focusable-button.tsx';
 import type { createRoomConnection, RoomSnapshot } from './room-connection.ts';
 
 const specialties: Record<PlayerRole, string> = {
@@ -31,6 +32,8 @@ export function LobbyControls({ room, localSeatId, connection, onAction }: Lobby
   const pendingRequest = useRef<{ id: string; kind: LobbyIntent['kind'] }>(undefined);
   const [pendingKind, setPendingKind] = useState<LobbyIntent['kind']>();
   const [error, setError] = useState('');
+  const removedBot = useRef<string>(undefined);
+  const botControls = useRef<HTMLDivElement>(null);
   const localSeat = localSeatId ? room.crew[localSeatId] : undefined;
   const canAct = !!localSeat?.connected && !localSeat.isBot;
   const isHost = canAct && localSeatId === room.hostSeatId;
@@ -53,8 +56,17 @@ export function LobbyControls({ room, localSeatId, connection, onAction }: Lobby
     if (ack.result === 'accepted' && pending.kind === 'launch-round') return;
     pendingRequest.current = undefined;
     setPendingKind(undefined);
-    if (ack.result === 'rejected') setError(rejectionMessages[ack.code] ?? 'Could not update the lobby. Try again.');
+    if (ack.result === 'rejected') {
+      removedBot.current = undefined;
+      setError(rejectionMessages[ack.code] ?? 'Could not update the lobby. Try again.');
+    }
   }), [connection]);
+
+  useEffect(() => {
+    if (!removedBot.current || room.crew[removedBot.current]) return;
+    removedBot.current = undefined;
+    if (document.activeElement === document.body) botControls.current?.querySelector('button')?.focus();
+  }, [room.crew]);
 
   function submit(intent: LobbyIntent) {
     if (!canAct || pendingRequest.current) return;
@@ -64,6 +76,7 @@ export function LobbyControls({ room, localSeatId, connection, onAction }: Lobby
       return;
     }
     pendingRequest.current = { id: requestId, kind: intent.kind };
+    if (intent.kind === 'remove-bot') removedBot.current = intent.botSeatId;
     setPendingKind(intent.kind);
     setError('');
   }
@@ -80,7 +93,7 @@ export function LobbyControls({ room, localSeatId, connection, onAction }: Lobby
           {PLAYER_ROLES.map((role) => {
             const selected = localSeat?.role === role;
             const occupiedBy = Object.entries(room.crew).find(([id, seat]) => id !== localSeatId && seat.role === role)?.[1];
-            return <button key={role} type="button" className="lobby-role-choice"
+            return <FocusableButton key={role} type="button" className="lobby-role-choice"
               aria-labelledby={`specialty-${role}`} aria-describedby={`bonus-${role} availability-${role}`}
               aria-pressed={selected} disabled={locked || selected || !!occupiedBy}
               onClick={() => submit({ kind: 'select-role', role })}>
@@ -89,7 +102,7 @@ export function LobbyControls({ room, localSeatId, connection, onAction }: Lobby
               <span className="lobby-role-availability" id={`availability-${role}`}>
                 {selected ? 'Your specialty' : occupiedBy ? `Taken by ${occupiedBy.displayName}` : 'Available'}
               </span>
-            </button>;
+            </FocusableButton>;
           })}
         </div>
       </section>
@@ -97,11 +110,11 @@ export function LobbyControls({ room, localSeatId, connection, onAction }: Lobby
         <h2 id="ready-title">Your readiness</h2>
         {canAct && !localSeat.role && <p id="ready-requirement">Choose a specialty before marking ready.</p>}
         <div className="lobby-control-actions">
-          <button type="button" aria-pressed={!!localSeat?.ready} disabled={locked || !localSeat?.role || localSeat.ready}
+          <FocusableButton type="button" aria-pressed={!!localSeat?.ready} disabled={locked || !localSeat?.role || localSeat.ready}
             aria-describedby={canAct && !localSeat.role ? 'ready-requirement' : undefined}
-            onClick={() => submit({ kind: 'set-ready', ready: true })}>Ready</button>
-          <button type="button" aria-pressed={canAct && !localSeat.ready} disabled={locked || !localSeat?.ready}
-            onClick={() => submit({ kind: 'set-ready', ready: false })}>Not ready</button>
+            onClick={() => submit({ kind: 'set-ready', ready: true })}>Ready</FocusableButton>
+          <FocusableButton type="button" aria-pressed={canAct && !localSeat.ready} disabled={locked || !localSeat?.ready}
+            onClick={() => submit({ kind: 'set-ready', ready: false })}>Not ready</FocusableButton>
         </div>
       </section>
       <section className="lobby-control-panel" aria-labelledby="launch-title">
@@ -110,11 +123,11 @@ export function LobbyControls({ room, localSeatId, connection, onAction }: Lobby
           <strong>{readyHumans} of {humans.length} human players ready.</strong> {waiting}
         </p>
         {!isHost && canAct && <p>Only the host can add or remove bots and start the round.</p>}
-        {isHost && <div className="lobby-control-actions">
-          <button type="button" className="lobby-secondary" disabled={locked || room.orderedSeatIds.length >= room.crewSize}
-            onClick={() => submit({ kind: 'add-bot' })}>Add bot</button>
-          <button type="button" aria-describedby="launch-status" disabled={locked || !room.lobbyReady}
-            onClick={() => submit({ kind: 'launch-round' })}>{pendingKind === 'launch-round' ? 'Starting round…' : 'Start round'}</button>
+        {isHost && <div className="lobby-control-actions" ref={botControls}>
+          <FocusableButton type="button" className="lobby-secondary" disabled={locked || room.orderedSeatIds.length >= room.crewSize}
+            onClick={() => submit({ kind: 'add-bot' })}>Add bot</FocusableButton>
+          <FocusableButton type="button" aria-describedby="launch-status" disabled={locked || !room.lobbyReady}
+            onClick={() => submit({ kind: 'launch-round' })}>{pendingKind === 'launch-round' ? 'Starting round…' : 'Start round'}</FocusableButton>
         </div>}
       </section>
     </div>

@@ -1,14 +1,18 @@
-import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, rm, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import process from 'node:process';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { containerRuntime } from './eval-container.mjs';
-import { processEnv, runProcess } from './eval-process.mjs';
-import { discover, evaluate, exitStatus } from './run-evals.mjs';
+import { processEnv, redact, runProcess } from './eval-process.mjs';
+import { compareRuns, summarizeRun } from './eval-results.mjs';
+import { discover, evaluate as evaluateAttempt, exitStatus } from './run-evals.mjs';
 
 const ok = (stdout = '') => ({ code: 0, stdout, stderr: '' });
 const pretendToken = 'test-fixture-credential-123';
+const imageId = 'sha256:' + 'a'.repeat(64);
+const harnessRevision = 'a'.repeat(40);
+const evaluate = (options) => evaluateAttempt({ harnessRevision, ...options });
 const config = {
   image: 'eval:test', command: 'node', model: 'test-model', versionArgs: ['--version'],
   args: ['custom-agent'], agentNetwork: 'none',
@@ -51,6 +55,7 @@ async function sample(id = 'sample') {
 
 function fakeRuntime(overrides = {}) {
   return {
+    resolveImage: vi.fn(async () => imageId),
     version: vi.fn(async () => ok('test CLI 1.0\n')),
     prepare: vi.fn(async () => {}),
     agent: vi.fn(async () => ok(`agent output ${pretendToken}`)),
@@ -79,12 +84,14 @@ describe('runner', () => {
     const sandbox = fakeRuntime({
       agent: vi.fn(async () => {
         await writeFile(join(task.directory, 'check.mjs'), 'tampered');
-        return ok(pretendToken);
+        return { ...ok(pretendToken), stderr: `agent diagnostics ${pretendToken}` };
       }),
     });
     const { record, directory } = await evaluate({ repo, task, config, attempt: 2, artifacts, runtime: () => sandbox });
     expect(record, record.error).toMatchObject({
-      taskId: 'sample', attempt: 2, baselineKind: 'fixture',
+      schemaVersion: 2, taskId: 'sample', attempt: 2, baselineKind: 'fixture', imageId,
+      harnessRevision,
+      promptHash: expect.stringMatching(/^sha256:/), checkerHash: expect.stringMatching(/^sha256:/),
       baselineRevision: expect.stringMatching(/^sha256:[a-f0-9]{64}$/),
       agent: 'node', model: 'test-model', cliVersion: 'test CLI 1.0', durationMs: expect.any(Number),
       agentExitCode: 0, checkerExitCode: 0, verdict: 'pass', classification: 'pass',
@@ -93,7 +100,7 @@ describe('runner', () => {
     expect(sandbox.check).toHaveBeenCalledWith(checker);
     expect(sandbox.cleanup).toHaveBeenCalledOnce();
     expect(JSON.parse(await readFile(join(directory, 'result.json'), 'utf8'))).toEqual(record);
-    for (const name of ['agent.stdout.log', 'changes.patch']) {
+    for (const name of ['agent.stdout.log', 'agent.stderr.log', 'changes.patch']) {
       expect(await readFile(join(directory, name), 'utf8')).toContain('[REDACTED]');
     }
     expect(await readFile(join(directory, 'checker.stdout.log'), 'utf8')).toBe('checker evidence');
@@ -102,13 +109,15 @@ describe('runner', () => {
   it.each([
     ['agent_failure', 'agent', { ...ok(), code: 9 }, 1],
     ['checker_failure', 'check', { ...ok(), code: 1 }, 1],
+    ['missing_artifact', 'check', { ...ok('partial output'), code: 3, stderr: 'Provide submission.json' }, 2],
+    ['infrastructure_error', 'agent', { ...ok(), code: null, error: 'Docker unavailable' }, 2],
     ['infrastructure_error', 'version', { ...ok(), code: 125, stderr: 'image unavailable' }, 2],
     ['timeout', 'agent', { ...ok(), code: null, timedOut: true }, 124],
     ['timeout', 'check', { ...ok(), code: null, timedOut: true }, 124],
   ])('classifies %s during %s and cleans up', async (classification, phase, result, status) => {
     const task = await sample();
     const sandbox = fakeRuntime({ [phase]: vi.fn(async () => result) });
-    const { record } = await evaluate({ repo, task, config, attempt: 1, artifacts, runtime: () => sandbox });
+    const { record, directory } = await evaluate({ repo, task, config, attempt: 1, artifacts, runtime: () => sandbox });
     expect(record, record.error).toMatchObject({ classification, verdict: 'fail' });
     expect(exitStatus(['pass', classification])).toBe(status);
     expect(sandbox.cleanup).toHaveBeenCalledOnce();
@@ -117,7 +126,48 @@ describe('runner', () => {
       expect(sandbox.patch).toHaveBeenCalledOnce();
       expect(sandbox.check).not.toHaveBeenCalled();
     }
-    if (phase === 'check') expect(record.checkerExitCode).toBe(result.code);
+    if (phase === 'check') {
+      expect(record.checkerExitCode).toBe(result.code);
+      expect(await readFile(join(directory, 'checker.stderr.log'), 'utf8')).toBe(result.stderr);
+      expect(await readFile(join(directory, 'checker.stdout.log'), 'utf8')).toBe(result.stdout);
+    }
+  });
+
+  it('compares attempts across harness revisions and detects changed fixtures and missing observations', async () => {
+    const task = await sample();
+    const run = async (attempt, sandbox = fakeRuntime()) =>
+      (await evaluate({ repo, task, config, attempt, artifacts, runtime: () => sandbox })).record;
+    const plan = [{ taskId: task.id, attempts: 2 }];
+    const first = await run(1, fakeRuntime({ check: async () => ({ ...ok(), code: 1 }) }));
+    const path = join(task.directory, 'fixture', 'greeting.txt');
+    await utimes(path, 10, 10);
+    const later = { ...await run(1), harnessRevision: 'b'.repeat(40) };
+    await writeFile(path, 'changed baseline');
+    const changed = await run(2);
+    const baseline = summarizeRun(plan, [first, { ...first, attempt: 2 }]);
+    const subsequent = summarizeRun(plan, [later, changed]);
+    expect(subsequent).toMatchObject({ complete: true, totals: { pass: 2, fail: 0 } });
+    expect(baseline.tasks[0]).toMatchObject({ pass: 0, fail: 2, byClassification: { checker_failure: 2 } });
+    expect(compareRuns(baseline, subsequent).attempts).toMatchObject([
+      { comparable: true, changed: [], baselineClassification: 'checker_failure', subsequentClassification: 'pass' },
+      { comparable: false, changed: ['baselineRevision'] },
+    ]);
+    expect(compareRuns(baseline, summarizeRun(plan, [later]))).toMatchObject({
+      subsequentComplete: false, attempts: [{ comparable: true }, { comparable: false, subsequentClassification: null }],
+    });
+  });
+
+  it('redacts credential formats and keeps surrounding evidence', () => {
+    vi.stubEnv('USERPROFILE', 'C:/private-user');
+    const value = redact([
+      'before', 'Authorization: Basic dGVzdDpzYW1wbGU=', 'password="two words"',
+      'postgres://sample:secret@db.example', 'C:/private-user/work',
+      '-----BEGIN PRIVATE KEY-----\nsample bytes\n-----END PRIVATE KEY-----', 'after',
+    ].join('\n'));
+    expect(value).toBe([
+      'before', 'Authorization: Basic [REDACTED]', 'password=[REDACTED]',
+      'postgres://[REDACTED]@db.example', '[LOCAL PATH]/work', '[REDACTED PRIVATE KEY]', 'after',
+    ].join('\n'));
   });
 
   it('reports cleanup failures even after a passing checker', async () => {
@@ -128,6 +178,25 @@ describe('runner', () => {
       classification: 'infrastructure_error', priorClassification: 'pass', verdict: 'fail',
       phase: 'cleanup', cleanupError: 'daemon unavailable',
     });
+  });
+
+  it('records a missing evidence file and still saves the other checker stream', async () => {
+    const task = await sample();
+    const sandbox = fakeRuntime({
+      check: async () => {
+        const [attempt] = await readdir(artifacts);
+        await mkdir(join(artifacts, attempt, 'checker.stdout.log'));
+        return { ...ok('checker output'), stderr: 'checker diagnostic' };
+      },
+    });
+    const { record, directory } = await evaluate({ repo, task, config, attempt: 1, artifacts, runtime: () => sandbox });
+    expect(record).toMatchObject({
+      verdict: 'fail', classification: 'missing_artifact', phase: 'checker', checkerExitCode: 0,
+      error: expect.stringContaining('Could not write checker.stdout.log'),
+    });
+    expect(record.evidence).not.toContain('checker.stdout.log');
+    expect(record.evidence).toContain('checker.stderr.log');
+    expect(await readFile(join(directory, 'checker.stderr.log'), 'utf8')).toBe('checker diagnostic');
   });
 
   it('uses the pinned commit instead of dirty files when preparing a revision archive', async () => {

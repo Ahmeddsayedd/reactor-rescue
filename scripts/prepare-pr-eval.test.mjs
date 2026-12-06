@@ -65,7 +65,7 @@ describe('prepare-pr checker', { timeout: 40_000 }, () => {
 
   it('rejects the unchanged baseline', async () => {
     const result = await check();
-    expect(result.code).toBe(1);
+    expect(result.code).toBe(3);
     expect(result.stderr).toContain('Provide a regular submission.json');
   });
 
@@ -135,7 +135,14 @@ describe('prepare-pr checker', { timeout: 40_000 }, () => {
         fs.writeFileSync('submission.json', ${JSON.stringify(submission)});`],
       agentNetwork: 'none', agentTimeoutMs: 10_000, checkerTimeoutMs: 30_000,
     };
-    const { record, directory } = await evaluate({ task, config, attempt: 1, artifacts: workspace });
+    const failing = await evaluate({
+      task, config: { ...config, args: ['-e', "require('node:fs').writeFileSync('submission.json', '{}')"] },
+      attempt: 1, artifacts: workspace,
+    });
+    expect(failing.record, failing.record.error).toMatchObject({
+      verdict: 'fail', classification: 'checker_failure', agentExitCode: 0, checkerExitCode: 1,
+    });
+    const { record, directory } = await evaluate({ task, config, attempt: 2, artifacts: workspace });
     const checkerError = await readFile(join(directory, 'checker.stderr.log'), 'utf8');
     expect(record, checkerError).toMatchObject({ classification: 'pass', checkerExitCode: 0 });
     expect(await readFile(join(directory, 'checker.stdout.log'), 'utf8')).toContain('#342 npm run check exit 1');

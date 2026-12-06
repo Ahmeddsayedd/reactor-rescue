@@ -11,12 +11,12 @@ evals/
     baseline.json    {"revision":"<full commit hash>"} or {"fixture":"fixture"}
     check.mjs        trusted Node.js checker
     fixture/         source files when the baseline uses a fixture
-  .artifacts/        ignored per-attempt evidence
+  .artifacts/        ignored run summaries and per-attempt evidence
 ```
 
 Commit baselines use the local Git object database and `git archive`. Fetch the pinned commit first. Archive attributes apply, and submodule contents and untracked files are absent. Fixture baselines contain regular files and directories and omit Git metadata. Review both kinds of baseline for credentials. Each attempt starts with a fresh local Git repository and no remotes. The synthetic local commit gives the agent a clean starting tree.
 
-The runner executes `check.mjs` with Node inside a fresh container using `/workspace` as its working directory and first argument. The second argument is the read-only original snapshot at `/baseline`. It snapshots the checker before invoking the agent and streams the script into the checker container. Candidate imports, commands, and subprocesses run inside the checker container. Exit zero when the observable result satisfies the prompt and nonzero with actionable diagnostics otherwise. Store checker prerequisites in the trusted image or baseline if they require installation. The checker has no network access.
+The runner executes `check.mjs` with Node inside a fresh container using `/workspace` as its working directory and first argument. The second argument is the read-only original snapshot at `/baseline`. It snapshots the checker before invoking the agent and streams the script into the checker container. Candidate imports, commands, and subprocesses run inside the checker container. A trusted checker exits zero when the observable result satisfies the prompt, 3 when a required candidate file is absent, and another nonzero code with actionable diagnostics when the submission fails. Reserve exit 3 for checker-owned checks on file presence. Store checker prerequisites in the trusted image or baseline if they require installation. The checker has no network access.
 
 ## Run
 
@@ -67,19 +67,29 @@ Set `model` to the model used by the command. The runner also records an explici
 
 ## Evidence and exit codes
 
-Each attempt writes an independent directory under `evals/.artifacts/` with `result.json`, available CLI version, agent and checker stdout/stderr logs, and `changes.patch` with patch diagnostics. The result uses schema version 1 and includes the task ID, baseline kind and commit or fixture archive SHA-256, agent command, configured image, reported CLI version, model, attempt, elapsed milliseconds, both exit codes, verdict, classification, and phase. A skipped or timed-out stage has a null exit code. The runner attempts a patch after agent failure or timeout and invokes the checker after a successful agent exit and evidence capture.
+Each invocation writes `evals/.artifacts/run-*/summary.json` with aggregate counts, counts by classification, planned attempts, and task-level results. The `complete` field indicates whether every planned attempt has a result. Each attempt subdirectory contains `result.json`, available CLI version, agent and checker stdout and stderr logs, and `changes.patch` with patch diagnostics. Schema version 2 records the task, baseline kind and commit or fixture SHA-256, harness Git revision, prompt and checker hashes, a settings hash, agent command, configured image and resolved image ID, CLI version, model, attempt, elapsed milliseconds, exit codes, verdict, classification, phase, diagnostic reason on failure, and available evidence filenames. The fixture identity hashes sorted paths, file permissions and bytes and omits timestamps. A skipped or timed-out stage has a null exit code. The runner attempts a patch after agent failure or timeout when the agent container has been removed. The checker runs after a successful agent exit and evidence capture.
 
-The patch compares the final files against the original baseline with a separate Git index, including non-ignored untracked files. It excludes Git internals and ignored new files and records binary differences without their contents. Streams and patch output are capped at 1 MiB per stream with a truncation marker. Redaction covers known secret environment values and common token, private key, authorization, and credential formats. Redaction is best-effort, so review evidence before sharing. A redacted or truncated patch can be unsuitable for applying. Keep local evidence private according to your workstation permissions and retention practices.
+The patch compares the final files against the original baseline with a separate Git index, including non-ignored untracked files. It excludes Git internals and ignored new files and records binary differences without their contents. Streams and patch output are capped at 1 MiB per stream with a truncation marker. The runner writes redacted output only. Redaction covers known secret environment values, common token, private key, authorization and credential formats, and known host home and temporary directory paths. Redaction is best-effort. A redacted or truncated patch can be unsuitable for applying. Keep all generated evidence and any separately captured raw logs in private, ignored storage. The runner keeps the baseline archive and temporary Docker config outside the checkout and removes them during cleanup.
 
 | Exit | Meaning |
 | --- | --- |
 | 0 | All selected checkers passed, or the command listed tasks or help |
-| 1 | At least one agent or checker exited nonzero |
-| 2 | Invocation, baseline, Docker, artifact, or cleanup error |
+| 1 | `agent_failure` or `checker_failure` |
+| 2 | `infrastructure_error`, `missing_artifact`, or invalid invocation |
 | 124 | A subprocess timed out |
 | 130 / 143 | Interrupted by SIGINT / SIGTERM |
 
-Across attempts, an infrastructure error takes precedence over a timeout, which takes precedence over an agent or checker failure. Agent and checker timeouts are independently configurable up to one hour. Setup and Docker operations have separate bounded waits. After each stage, the runner force-removes its container, including descendants. On normal exit, timeout, or handled interruption it also removes its named volumes and host-side baseline archive. If the daemon is unavailable or the runner is forcibly terminated, inspect leftover resources labeled `reactor-rescue.eval=true` before removing those from the interrupted run.
+An attempt passes only when the agent and trusted checker exit zero and the runner captures required evidence and completes cleanup. Logs and candidate files have no authority over the verdict. `missing_artifact` covers an absent required submission file reported by the trusted checker and a failed required evidence write. Inspect `phase` and the error to tell these cases apart. Aggregate fail counts include every nonpassing recorded attempt, with separate counts for submission failures, timeouts and runner errors. Across attempts, exit 2 takes precedence over 124, which takes precedence over 1. Agent and checker timeouts are independently configurable up to one hour. After each stage, the runner force-removes its container, including descendants. On normal exit, timeout, or handled interruption it also removes its named volumes and host-side baseline archive. If the daemon is unavailable or the runner is forcibly terminated, inspect leftover resources labeled `reactor-rescue.eval=true` before removing those from the interrupted run.
+
+## Compare runs and publish H10 evidence
+
+```sh
+node scripts/run-evals.mjs --compare BASELINE_SUMMARY SUBSEQUENT_SUMMARY
+```
+
+The comparison matches by task ID and attempt number and reports both classifications, duration changes, both harness revisions, missing observations, and changed or unknown controls. Use committed harness revisions and the same fixture bytes and permissions, model configuration, CLI, image, prompt, checker and timeout settings. The settings hash covers the argument arrays, network name and timeouts. Keep the separately managed model relay and provider configuration fixed as well. Harness revisions may differ in a before/after study. Identify the intended intervention and explain any changed controls. Timing and sample counts describe the observed runs.
+
+For H10, commit manually reviewed summaries or tables, selected sanitized checker excerpts, and small reviewed patch excerpts or links to public revisions and CI. Include run provenance and the failure classification so readers can trace the observation. Remove credentials, private paths, identifiers, private endpoints, and unrelated output during review. Keep full transcripts, complete generated patches, raw logs, local config and temporary workspaces out of version control. Label deterministic fixture results as harness tests. Reserve performance and before/after claims for actual comparable agent trials under #115. See [grading readiness](../docs/grading-readiness.md#remaining-agent-evaluation-evidence).
 
 ## Isolation limits
 

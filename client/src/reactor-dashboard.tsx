@@ -1,13 +1,9 @@
 import { useId, type ReactNode } from 'react';
-import type { StationIncidentKind } from '../../shared/src/multiplayer.ts';
 import { CrewRoster } from './crew-roster.tsx';
+import { stationIncidents } from './reactor-incidents.ts';
 import type { RoomSnapshot } from './room-connection.ts';
 
-const incidentLabels: Record<StationIncidentKind, string> = {
-  'cooling-malfunction': 'Cooling malfunction',
-  'power-fluctuation': 'Power fluctuation',
-  'structural-instability': 'Structural instability',
-};
+const CRITICAL_HEAT = 80;
 
 function formatCountdown(ticks: number) {
   const seconds = Math.max(0, ticks);
@@ -35,8 +31,7 @@ function ResourceIndicator({ label, resource, value, critical, warning }: {
 }
 
 function RoundStatus({ room }: { room: RoomSnapshot }) {
-  const { activeIncident, incidentExpirationTick, elapsedTicks, criticalExposureTicks,
-    cooperationComplete, coordinatedRepairRequest } = room;
+  const { criticalExposureTicks, cooperationComplete, coordinatedRepairRequest } = room;
   const requestingSeat = coordinatedRepairRequest && room.crew[coordinatedRepairRequest.requestingSeatId];
 
   return <section className="dashboard-card dashboard-status" aria-labelledby="round-status-title">
@@ -54,14 +49,33 @@ function RoundStatus({ room }: { room: RoomSnapshot }) {
           Confirmation open through round tick {coordinatedRepairRequest.lastEligibleTick}.
         </dd>}
       </div>
-      <div>
-        <dt>Station incident</dt>
-        <dd>{activeIncident ? incidentLabels[activeIncident] : 'No active incident'}</dd>
-        {activeIncident && incidentExpirationTick !== undefined && <dd className="dashboard-muted">
-          {formatCountdown(incidentExpirationTick - elapsedTicks)} remaining
-        </dd>}
-      </div>
     </dl>
+  </section>;
+}
+
+function ReactorAlerts({ room }: { room: RoomSnapshot }) {
+  const { activeIncident, incidentExpirationTick, elapsedTicks, temperature, energy, integrity } = room;
+  const incident = activeIncident && stationIncidents[activeIncident];
+  const criticalHeat = temperature >= CRITICAL_HEAT;
+  return <section className="dashboard-alerts" aria-label="Reactor alerts">
+    <div className="dashboard-card dashboard-incident" data-active={!!incident}>
+      <div>
+        <h2>{incident ? 'Active station incident' : 'Station incidents'}</h2>
+        <p><strong>{incident?.name ?? 'No active incident'}</strong></p>
+        {incident && <p>{incident.effect}</p>}
+      </div>
+      {incident && incidentExpirationTick !== undefined && <p className="dashboard-incident-clock">
+        {formatCountdown(incidentExpirationTick - elapsedTicks)} remaining
+      </p>}
+    </div>
+    {(criticalHeat || energy === 0 || integrity === 0) && <div className="dashboard-card dashboard-critical">
+      <h2>Critical reactor conditions</h2>
+      <ul>
+        {criticalHeat && <li><strong>Critical heat.</strong> Heat at 80 or above costs 2 integrity per tick.</li>}
+        {energy === 0 && <li><strong>Energy depleted.</strong> An empty reserve costs 1 integrity per tick.</li>}
+        {integrity === 0 && <li><strong>Integrity depleted.</strong> System integrity has reached zero.</li>}
+      </ul>
+    </div>}
   </section>;
 }
 
@@ -83,13 +97,14 @@ export function ReactorDashboard({ room, localSeatId, children }: { room: RoomSn
       <h2 id="reactor-telemetry-title">Reactor telemetry</h2>
       <div className="dashboard-resources">
         <ResourceIndicator label="Reactor temperature" resource="temperature" value={temperature}
-          critical={temperature >= 80} warning={temperature > 65} />
+          critical={temperature >= CRITICAL_HEAT} warning={temperature > 65} />
         <ResourceIndicator label="Energy reserves" resource="energy" value={energy}
           critical={energy === 0} warning={energy < 20} />
         <ResourceIndicator label="System integrity" resource="integrity" value={integrity}
           critical={integrity === 0} warning={integrity < 60} />
       </div>
     </section>
+    <ReactorAlerts room={room} />
     {children}
     <div className="dashboard-details">
       <RoundStatus room={room} />

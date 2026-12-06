@@ -582,6 +582,78 @@ h1 span {
   align-items: end;
 }
 
+.dashboard-alerts {
+  display: grid;
+  gap: 0.75rem;
+}
+
+.dashboard-incident {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.5rem 1rem;
+}
+
+.dashboard-incident h2,
+.dashboard-incident p {
+  margin: 0.2rem 0;
+}
+
+.dashboard-incident[data-active="true"] {
+  border-inline-start: 4px solid #ffcf83;
+}
+
+.dashboard-incident[data-active="true"] strong {
+  font-size: 1.25rem;
+}
+
+.dashboard-incident-clock,
+.mission-feed-tick {
+  font: 0.85rem ui-monospace, monospace;
+  color: #c4d2e0;
+}
+
+.dashboard-critical {
+  border-inline-start: 4px solid #ff9f91;
+}
+
+.dashboard-critical ul {
+  margin: 0.5rem 0 0;
+  padding-inline-start: 1.25rem;
+}
+
+.mission-feed ol {
+  list-style: none;
+  margin: 0.65rem 0 0;
+  padding: 0;
+}
+
+.mission-feed li {
+  display: grid;
+  grid-template-columns: minmax(9rem, auto) minmax(6rem, auto) 1fr;
+  gap: 0.3rem 0.75rem;
+  padding: 0.45rem 0;
+  border-block-start: 1px solid #33525d;
+  align-items: baseline;
+  overflow-wrap: anywhere;
+}
+
+.mission-feed-label {
+  color: var(--signal);
+  font-weight: 600;
+}
+
+@media (max-width: 550px) {
+  .mission-feed li {
+    grid-template-columns: auto 1fr;
+  }
+
+  .mission-feed li > :last-child {
+    grid-column: 1 / -1;
+  }
+}
+
 .dashboard-actions,
 .dashboard-action-grid,
 .dashboard-cooperation {

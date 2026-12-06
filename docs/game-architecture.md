@@ -193,6 +193,8 @@ Each crew seat publishes the server's next eligible tick for each action on cool
 
 The snapshot retains the 32 newest round events in sequence order. A fresh round resets the feed. Events mark round start and end, incident start and end, entry into and recovery from critical exposure, and the opening, expiration, or completion of cooperative requests. Terminal cleanup clears pending state, with the round-ended event identifying the outcome. Repeated acknowledgements and unchanged telemetry do not add events. The feed carries only public round data. Action acknowledgements, including rejection reasons and client request IDs, stay on the originating connection.
 
+The active dashboard shows incident modifiers beside the synchronized countdown and explains critical resource damage. Its mission feed shows up to ten entries drawn from public events and the local player's acknowledgements. Public entries display the server event tick, while private results display the last synchronized tick at receipt. The feed itself is quiet for assistive technology. The action feedback status announces local results.
+
 ## Example timelines
 
 The following values are measured after each tick and shown as temperature / energy / integrity.

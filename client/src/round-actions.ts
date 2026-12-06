@@ -32,12 +32,12 @@ const rejections: Partial<Record<ActionRejectionCode, string>> = {
   'on-cooldown': 'This action is still on cooldown.',
   'insufficient-energy': 'The reactor has insufficient energy.',
   'repair-request-already-open': 'A repair request is already open.',
-  'repair-request-not-active': 'The repair request is no longer active.',
+  'repair-request-not-active': 'The repair confirmation window expired or the request changed.',
   'same-seat': 'A different crew seat must confirm.',
   'cooperation-already-complete': 'Coordinated repair is already complete.',
   'shutdown-temperature-too-low': `Temperature must be at least ${SHUTDOWN_MINIMUM_TEMPERATURE}.`,
   'shutdown-request-already-open': 'A shutdown request is already open.',
-  'shutdown-request-not-active': 'The shutdown request is no longer active.',
+  'shutdown-request-not-active': 'The shutdown confirmation window expired or the request changed.',
   'shutdown-already-used': 'Emergency shutdown has already been used.',
   'action-history-full': 'This seat has reached its action limit for the round.',
 };
@@ -100,11 +100,19 @@ export function getRoundActions(room: RoomSnapshot, seatId?: string, connectionA
 
 export type RoundSubmission = { request: RoundRequest; previousEligibleTick?: number };
 
+export function roundActionReply(snapshot: Snapshot, submission: RoundSubmission) {
+  if (snapshot.status !== 'connected' || snapshot.state?.phase !== 'active') return;
+  const { roundId, requestId } = submission.request;
+  const reply = snapshot.lastActionAcknowledgement;
+  if (snapshot.state.roundId === roundId && reply?.scope === 'round'
+    && reply.roundId === roundId && reply.requestId === requestId) return reply;
+}
+
 export function submissionStatus(snapshot: Snapshot, submission: RoundSubmission) {
   const { request, previousEligibleTick } = submission;
   if (snapshot.status !== 'connected' || snapshot.state?.phase !== 'active' || snapshot.state.roundId !== request.roundId) return;
-  const reply = snapshot.lastActionAcknowledgement;
-  if (reply?.scope !== 'round' || reply.roundId !== request.roundId || reply.requestId !== request.requestId) {
+  const reply = roundActionReply(snapshot, submission);
+  if (!reply) {
     return { pending: true, message: 'Waiting for server acknowledgement.' };
   }
   if (reply.result === 'rejected') return { pending: false, message: rejectionMessage(reply.code), rejected: true };

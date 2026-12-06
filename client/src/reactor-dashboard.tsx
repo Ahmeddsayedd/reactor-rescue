@@ -2,13 +2,9 @@ import { useId, type ReactNode } from 'react';
 import { CrewRoster } from './crew-roster.tsx';
 import { stationIncidents } from './reactor-incidents.ts';
 import type { RoomSnapshot } from './room-connection.ts';
+import { formatRoundTime } from './round-time.ts';
 
 const CRITICAL_HEAT = 80;
-
-function formatCountdown(ticks: number) {
-  const seconds = Math.max(0, ticks);
-  return [Math.floor(seconds / 60), seconds % 60].map((part) => String(part).padStart(2, '0')).join(':');
-}
 
 function ResourceIndicator({ label, resource, value, critical, warning }: {
   label: string;
@@ -65,7 +61,7 @@ function ReactorAlerts({ room }: { room: RoomSnapshot }) {
         {incident && <p>{incident.effect}</p>}
       </div>
       {incident && incidentExpirationTick !== undefined && <p className="dashboard-incident-clock">
-        {formatCountdown(incidentExpirationTick - elapsedTicks)} remaining
+        {formatRoundTime(incidentExpirationTick - elapsedTicks)} remaining
       </p>}
     </div>
     {(criticalHeat || energy === 0 || integrity === 0) && <div className="dashboard-card dashboard-critical">
@@ -90,7 +86,7 @@ export function ReactorDashboard({ room, localSeatId, children }: { room: RoomSn
       </div>
       <div className="dashboard-clock" role="timer" aria-labelledby="round-clock-label">
         <span id="round-clock-label">Round time remaining</span>
-        <strong>{formatCountdown(durationTicks - elapsedTicks)}</strong>
+        <strong>{formatRoundTime(durationTicks - elapsedTicks)}</strong>
       </div>
     </header>
     <section className="dashboard-telemetry" aria-labelledby="reactor-telemetry-title">

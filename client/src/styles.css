@@ -428,25 +428,131 @@ h1 span {
   outline-offset: 3px;
 }
 
-.landing:has(.active-dashboard) {
+.landing:has(:is(.active-dashboard, .mission-results)) {
   display: block;
   padding: clamp(1rem, 4vw, 4rem);
 }
 
-.landing:has(.active-dashboard) .intro {
+.landing:has(:is(.active-dashboard, .mission-results)) .intro {
   border: 0;
   padding: 0;
 }
 
-.landing:has(.active-dashboard) :is(.landing-heading, .reactor) {
+.landing:has(:is(.active-dashboard, .mission-results)) :is(.landing-heading, .reactor) {
   display: none;
 }
 
-.active-dashboard {
+.active-dashboard,
+.mission-results {
   display: grid;
   gap: clamp(1.25rem, 3vw, 2rem);
   max-width: 76rem;
   margin-inline: auto;
+}
+
+.mission-results {
+  --outcome-color: var(--signal);
+}
+
+.mission-results[data-outcome="defeat"] {
+  --outcome-color: #ffad9e;
+}
+
+.results-header {
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 1.25rem 2rem;
+  align-items: end;
+  padding: clamp(1.25rem, 4vw, 2.5rem);
+  border: 1px solid #33525d;
+  border-inline-start: 4px solid var(--outcome-color);
+  border-radius: 0.65rem;
+  background: linear-gradient(140deg, #17313a, #101924 72%);
+}
+
+[data-outcome="defeat"] .results-header {
+  background: linear-gradient(140deg, #39252a, #101924 72%);
+}
+
+.results-header h1 {
+  font-size: clamp(1.75rem, 5vw, 3.75rem);
+  line-height: 1.05;
+  letter-spacing: -0.035em;
+}
+
+.results-header p {
+  margin: 0.5rem 0 0;
+  color: #c4d2e0;
+}
+
+.results-header .results-outcome {
+  color: var(--outcome-color);
+  font-size: clamp(1.5rem, 4vw, 2.25rem);
+  font-weight: 750;
+}
+
+.results-score {
+  border-inline-start: 2px solid var(--outcome-color);
+  padding-inline-start: 0.85rem;
+}
+
+.results-score strong {
+  color: var(--outcome-color);
+  font: 700 clamp(1.75rem, 5vw, 3rem) ui-monospace, monospace;
+}
+
+.results-replay {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.results-replay p {
+  margin: 0;
+}
+
+.results-replay-button {
+  min-height: 44px;
+}
+
+.results-details {
+  display: grid;
+  gap: 1rem;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr));
+  align-items: start;
+}
+
+.results-details h2 {
+  margin: 0 0 0.75rem;
+  font-size: 1rem;
+}
+
+.results-readings,
+.results-breakdown {
+  display: grid;
+  gap: 0.65rem;
+  margin: 0;
+}
+
+.results-details dl > div {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0.35rem 1rem;
+  padding-block-start: 0.55rem;
+  border-block-start: 1px solid #33525d;
+}
+
+.results-details dd {
+  margin: 0;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+
+.results-crew .crew-roster {
+  margin-bottom: 0;
 }
 
 .dashboard-header,

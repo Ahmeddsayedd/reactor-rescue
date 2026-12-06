@@ -1,11 +1,12 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, expect, it, vi } from 'vitest';
-import { CooperationRequestState, CrewSeatState, SynchronizedRoomState } from '../../server/src/room-state.ts';
+import { CooperationRequestState, createRoundSummaryState, CrewSeatState, SynchronizedRoomState } from '../../server/src/room-state.ts';
 import { startMultiplayerHarness } from '../../server/test/multiplayer-harness.ts';
-import type { ActionRejectionCode, LobbyIntent } from '../../shared/src/multiplayer.ts';
+import type { ActionRejectionCode, LobbyIntent, RoundOutcome } from '../../shared/src/multiplayer.ts';
 import { connectionProblem } from './connection-errors.ts';
 import { InviteControls } from './invite-controls.tsx';
 import * as roomConnection from './room-connection.ts';
+import { replayIntent } from './round-results.tsx';
 
 function renderEntry(path = '/', snapshot: ReturnType<typeof roomConnection.useRoomConnection> = { status: 'idle' }) {
   vi.spyOn(roomConnection, 'useRoomConnection').mockReturnValue(snapshot);
@@ -160,15 +161,81 @@ it('waits for the local seat and room code instead of assigning the first crew m
   expect(withoutSeat).not.toContain('Save name');
 });
 
-it('shows identity and code after a round without offering lobby-only editing or invite sharing', () => {
+it('keeps the terminal screen visible while the matching summary synchronizes', () => {
   const markup = renderEntry('/', {
     status: 'connected', roomId: 'internal-id', seatId: 'host-seat', state: connectedRoom('ended'),
   });
-  expect(markup).toContain('You are <strong>Alex</strong>');
+  expect(markup).toContain('Mission results');
+  expect(markup).toContain('Waiting for the final mission summary.');
+  expect(markup).not.toContain('Final team score');
   expect(markup).toContain('Copy room code');
   expect(markup).not.toContain('Copy invite link');
   expect(markup).not.toContain('Save name');
-  expect(markup).toContain('Return to lobby');
+  expect(markup).toMatch(/<button[^>]+disabled="">Play Again<\/button>/);
+  expect(markup).toContain('Leave room');
+});
+
+function finishedRoom(outcome: RoundOutcome) {
+  const roundSummary = createRoundSummaryState({
+    roundId: 'live-round', outcome, elapsedTicks: 77, cooperationComplete: true,
+    finalResources: { temperature: 48, energy: 26, integrity: 78 }, finalScore: 413,
+    scoreBreakdown: { survival: 128, integrity: 156, energy: 26, stability: 52, cooperation: 100, victory: 0 },
+    crew: [
+      { seatId: 'host-seat', displayName: 'Original host', role: 'engineer', isBot: false },
+      { seatId: 'bot-seat', displayName: 'Launch bot', role: 'technician', isBot: true },
+    ],
+  }).toJSON();
+  return { ...connectedRoom('ended'), roundSummary };
+}
+
+it.each([
+  ['victory', 'stabilized', 'The crew stabilized the reactor and completed coordinated repair.'],
+  ['defeat', 'meltdown', 'Reactor temperature reached the meltdown limit.'],
+  ['defeat', 'system-failure', 'System integrity fell to zero.'],
+  ['defeat', 'unstable-reactor', 'The reactor was outside safe operating limits when time expired.'],
+  ['defeat', 'cooperation-incomplete', 'Time expired before the crew completed mandatory coordinated repair.'],
+] as const)('presents the authoritative %s outcome for %s', (result, reason, message) => {
+  const outcome = { result, reason } as RoundOutcome;
+  const snapshot = { status: 'connected', roomId: 'internal-id', seatId: 'host-seat', state: finishedRoom(outcome) } as const;
+  const markup = renderEntry('/', snapshot);
+  expect(markup).toContain(`data-outcome="${result}"`);
+  expect(markup).toContain(result === 'victory' ? '>Victory</p>' : '>Defeat</p>');
+  expect(markup).toContain(message);
+  expect(markup).toContain('<strong>413</strong> / 1000');
+  expect(markup).toContain('Score breakdown');
+  for (const value of ['128 pts', '156 pts', '26 pts', '52 pts', '100 pts', '0 pts',
+    '48 / 100', '26 / 100', '78 / 100', '01:17', 'Completed']) expect(markup).toContain(value);
+  expect(markup).toContain('Original host');
+  expect(markup).toContain('Launch bot');
+  expect(markup).toContain('>Technician</p>');
+  expect(markup).toContain('>Bot</span>');
+  expect(markup).toContain('>Human</span>');
+  expect(markup).not.toContain('>Alex</strong>');
+});
+
+it('allows replay only for the current host and ignores a previous summary outside its terminal phase', () => {
+  const state = finishedRoom({ result: 'defeat', reason: 'meltdown' });
+  const host = { status: 'connected', roomId: 'internal-id', seatId: 'host-seat', state } as const;
+  const guest = { ...host, seatId: 'guest-seat' };
+  expect(replayIntent(host, state.roundId)).toEqual({ kind: 'replay', roundId: 'live-round' });
+  expect(replayIntent(host, 'old-round')).toBeUndefined();
+  expect(replayIntent(guest, state.roundId)).toBeUndefined();
+  expect(replayIntent({ ...host, error: 'Connection unavailable' }, state.roundId)).toBeUndefined();
+  expect(renderEntry('/', guest)).toContain('Waiting for the host to return the crew to the lobby.');
+  expect(renderEntry('/', guest)).not.toContain('Play Again');
+  expect(renderEntry('/', host)).toMatch(/<button class="results-replay-button" type="button">Play Again<\/button>/);
+
+  const stale = { ...host, state: { ...state, roundId: 'new-round' } };
+  expect(renderEntry('/', stale)).toContain('Waiting for the final mission summary.');
+  expect(renderEntry('/', stale)).not.toContain('413');
+  expect(replayIntent(stale, 'new-round')).toBeUndefined();
+  const lobby = renderEntry('/', { ...host, state: { ...state, phase: 'lobby' } });
+  expect(lobby).toContain('https://reactor.example/?invite=ABCD23');
+  expect(lobby).toContain('>Start round</button>');
+  expect(lobby).not.toMatch(/Mission results|Play Again|Cool reactor/);
+  const active = renderEntry('/', { ...host, state: { ...state, phase: 'active', roundId: 'new-round' } });
+  expect(active).toContain('Reactor dashboard');
+  expect(active).not.toMatch(/Mission results|Play Again|413/);
 });
 
 it('describes all specialties and marks the local selection and unavailable roles', () => {

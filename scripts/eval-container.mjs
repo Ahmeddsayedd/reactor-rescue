@@ -139,8 +139,8 @@ export function containerRuntime(config, configDir, signal, run = runProcess) {
       });
     },
     check(checker) {
-      return execute('sh', ['-ec', 'cat >/tmp/check.mjs; exec node /tmp/check.mjs /workspace'], {
-        input: checker, timeout: config.checkerTimeoutMs, mounts: [workingMount],
+      return execute('sh', ['-ec', 'cat >/tmp/check.mjs; exec node /tmp/check.mjs /workspace /baseline'], {
+        input: checker, timeout: config.checkerTimeoutMs, mounts: [workingMount, [baseline, '/baseline', true]],
       });
     },
     async cleanup() {

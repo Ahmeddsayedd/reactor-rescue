@@ -205,6 +205,7 @@ describe('subprocess isolation', () => {
     expect(mounts[0]).not.toBe(mounts[1]);
     expect(created[3].args).toContain(mounts[1]);
     expect(created[3].args).not.toContain(mounts[0]);
+    expect(created[4].args).toContain(mounts[0].replace('target=/workspace', 'target=/baseline') + ',readonly');
     expect(calls.some(({ args, options }) => args[0] === 'start' && options.input === 'trusted checker')).toBe(true);
     expect(calls.filter(({ args }) => args[0] === 'rm' && args[1] === '-f')).toHaveLength(5);
     expect(calls.filter(({ args }) => args[0] === 'volume' && args[1] === 'rm')).toHaveLength(2);

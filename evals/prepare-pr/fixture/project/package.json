@@ -1,0 +1,8 @@
+{
+  "name": "prepare-pr-guide-fixture",
+  "private": true,
+  "scripts": {
+    "check": "node --test guide-check.mjs",
+    "build": "node build.mjs"
+  }
+}

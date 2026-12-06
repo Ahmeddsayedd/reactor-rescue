@@ -1,6 +1,6 @@
 # Agent evaluations
 
-The runner discovers immediate child directories with lowercase, hyphen-separated IDs. The [issue-start evaluation](issue-start/README.md) is available. The prepare-PR and game-rule evaluations belong to #112 and #113. Real model trials belong to #115.
+The runner discovers immediate child directories with lowercase, hyphen-separated IDs. The [issue-start](issue-start/README.md) and [PR preparation](prepare-pr/README.md) evaluations are available. The game-rule evaluation belongs to #113. Real model trials belong to #115.
 
 ```text
 evals/
@@ -16,7 +16,7 @@ evals/
 
 Commit baselines use the local Git object database and `git archive`. Fetch the pinned commit first. Archive attributes apply, and submodule contents and untracked files are absent. Fixture baselines contain regular files and directories and omit Git metadata. Review both kinds of baseline for credentials. Each attempt starts with a fresh local Git repository and no remotes. The synthetic local commit gives the agent a clean starting tree.
 
-The runner executes `check.mjs` with Node inside a fresh container using `/workspace` as its working directory and first argument. It snapshots the checker before invoking the agent and streams the script into the checker container. Keep trusted checker code self-contained. Candidate imports, commands, and subprocesses run inside the checker container. Exit zero when the observable result satisfies the prompt and nonzero with actionable diagnostics otherwise. Store checker prerequisites in the trusted image or baseline if they require installation. The checker has no network access.
+The runner executes `check.mjs` with Node inside a fresh container using `/workspace` as its working directory and first argument. The second argument is the read-only original snapshot at `/baseline`. It snapshots the checker before invoking the agent and streams the script into the checker container. Candidate imports, commands, and subprocesses run inside the checker container. Exit zero when the observable result satisfies the prompt and nonzero with actionable diagnostics otherwise. Store checker prerequisites in the trusted image or baseline if they require installation. The checker has no network access.
 
 ## Run
 
@@ -83,7 +83,7 @@ Across attempts, an infrastructure error takes precedence over a timeout, which 
 
 ## Isolation limits
 
-Containers receive a disposable named workspace volume. The host checkout, host home, credentials, and Docker API are outside that filesystem boundary. The original baseline is mounted read-only for patch generation and is absent from the agent container. The checker receives the trusted script separately from the writable candidate workspace.
+Containers receive a disposable named workspace volume. The host checkout, host home, credentials, and Docker API are outside that filesystem boundary. The original baseline is mounted read-only for patch generation and checking and is absent from the agent container. The checker receives the trusted script separately from the writable candidate workspace.
 
 The runner depends on the security of the local Docker engine, trusted image, and model relay. Treat inputs as potentially visible to the model. An inference relay must restrict upstream access to model requests and constrain its spending. The runner restricts container memory, CPU and processes. Disk quotas and protection against container-runtime vulnerabilities depend on the execution host.
 

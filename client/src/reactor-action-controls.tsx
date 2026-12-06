@@ -1,8 +1,9 @@
 import { useId, useRef, useState } from 'react';
 import type { RoundIntent } from '../../shared/src/multiplayer.ts';
 import { roleLabels } from './crew-roster.tsx';
+import { MissionFeed, MISSION_FEED_LIMIT, type ActionFeedback } from './mission-feed.tsx';
 import type { createRoomConnection, useRoomConnection } from './room-connection.ts';
-import { actionLabels, getRoundActions, prepareRoundSubmission, submissionStatus, type RoundSubmission } from './round-actions.ts';
+import { actionLabels, getRoundActions, prepareRoundSubmission, rejectionMessage, roundActionReply, submissionStatus, type RoundSubmission } from './round-actions.ts';
 
 type ConnectedSnapshot = Extract<ReturnType<typeof useRoomConnection>, { status: 'connected' }>;
 type ActionCard = ReturnType<typeof getRoundActions>['basic'][number];
@@ -49,12 +50,23 @@ export function ReactorActionControls({ snapshot, connection }: {
   const current = useRef<RoundSubmission>(undefined);
   const [submitted, setSubmitted] = useState<RoundSubmission>();
   const [sendError, setSendError] = useState('');
+  const [history, setHistory] = useState<ActionFeedback[]>([]);
   const { state: room, seatId } = snapshot;
   if (!room || room.phase !== 'active') return null;
 
   const actions = getRoundActions(room, seatId, !snapshot.error);
   const role = seatId ? room.crew[seatId]?.role : undefined;
   const status = submitted && submissionStatus(snapshot, submitted);
+  const reply = submitted && roundActionReply(snapshot, submitted);
+  const result = reply?.result === 'rejected' ? `Rejected. ${rejectionMessage(reply.code)}` : 'Accepted by server.';
+  const feedback = submitted && reply ? `${actionLabels[submitted.request.intent.kind]} · ${result}` : '';
+  if (reply && !history.some((entry) => entry.roundId === reply.roundId && entry.requestId === reply.requestId)) {
+    // Capture the first snapshot that contains this private acknowledgement.
+    setHistory([...history, {
+      roundId: reply.roundId, requestId: reply.requestId, receivedAtTick: room.elapsedTicks,
+      result: reply.result, message: feedback,
+    }].slice(-MISSION_FEED_LIMIT));
+  }
 
   function submit(intent: RoundIntent) {
     const latest = connection.getSnapshot();
@@ -79,8 +91,8 @@ export function ReactorActionControls({ snapshot, connection }: {
       <h2 id="reactor-actions-title">Reactor controls</h2>
       {role && <p className="dashboard-muted">{roleLabels[role]} specialty · Every specialty can use all actions.</p>}
     </header>
-    <p className="dashboard-action-feedback" role="status">
-      {sendError || (submitted && status ? `${actionLabels[submitted.request.intent.kind]} · ${status.message}` : '')}
+    <p className="dashboard-action-feedback" role="status" aria-atomic="true">
+      {sendError || feedback}
     </p>
     <div className="dashboard-action-grid">{controls(actions.basic)}</div>
     <div className="dashboard-cooperation">
@@ -97,5 +109,6 @@ export function ReactorActionControls({ snapshot, connection }: {
         <div className="dashboard-action-grid">{controls(actions.shutdown)}</div>
       </section>
     </div>
+    <MissionFeed room={room} actions={history} />
   </section>;
 }

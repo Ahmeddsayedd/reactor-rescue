@@ -5,6 +5,7 @@ import { connectionProblem } from './connection-errors.ts';
 import { CrewRoster } from './crew-roster.tsx';
 import { createInviteLink, readInviteLink } from './invite-link.ts';
 import { LobbyControls } from './lobby-controls.tsx';
+import { ReactorDashboard } from './reactor-dashboard.tsx';
 import { createRoomConnection, useRoomConnection } from './room-connection.ts';
 import { DisplayNameForm, ShareInvite } from './room-identity.tsx';
 
@@ -40,6 +41,17 @@ export function InviteControls({ page }: { page: URL }) {
   if (snapshot.status === 'connected') {
     const state = snapshot.state;
     const code = state?.roomCode;
+    if (state?.phase === 'active') {
+      return <div className="active-dashboard">
+        <ReactorDashboard room={state} localSeatId={snapshot.seatId} />
+        {!snapshot.seatId && <p role="status">Connected. Waiting to confirm your seat.</p>}
+        {snapshot.error && <p role="alert">{snapshot.error}</p>}
+        <footer className="dashboard-footer">
+          {code && <ShareInvite key={code} code={code} />}
+          <button type="button" onClick={() => void connection.leave()}>Leave room</button>
+        </footer>
+      </div>;
+    }
     const localSeat = snapshot.seatId ? state?.crew[snapshot.seatId] : undefined;
     const endedRoundId = state?.phase === 'ended' ? state.roundId : undefined;
     const acknowledgement = snapshot.lastActionAcknowledgement;
@@ -58,10 +70,6 @@ export function InviteControls({ page }: { page: URL }) {
       {state?.phase === 'lobby' ? <LobbyControls room={state} localSeatId={snapshot.seatId}
         connection={connection} onAction={sendLobbyIntent} />
         : state && <CrewRoster room={state} localSeatId={snapshot.seatId} />}
-      {state?.phase === 'active' && <p>
-        Round in progress. The lobby is closed to new players. Time remaining:{' '}
-        {state.durationTicks - state.elapsedTicks} seconds
-      </p>}
       {state?.phase === 'ended' && <>
         <p role="status">Round ended.</p>
         {isHost && endedRoundId && <button type="button"

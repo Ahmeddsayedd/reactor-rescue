@@ -1,6 +1,6 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, expect, it, vi } from 'vitest';
-import { CrewSeatState, SynchronizedRoomState } from '../../server/src/room-state.ts';
+import { CooperationRequestState, CrewSeatState, SynchronizedRoomState } from '../../server/src/room-state.ts';
 import { startMultiplayerHarness } from '../../server/test/multiplayer-harness.ts';
 import type { ActionRejectionCode, LobbyIntent } from '../../shared/src/multiplayer.ts';
 import { connectionProblem } from './connection-errors.ts';
@@ -260,8 +260,9 @@ it('reflects synchronized bot ownership, readiness and a successful host launch'
       for (const connection of [host, guest]) {
         expect(connection.getSnapshot()).toMatchObject({ state: { phase: 'active', roundId: launched.state?.roundId } });
         const active = renderEntry('/', connection.getSnapshot());
-        expect(active).toContain('Round in progress.');
+        expect(active).toContain('Reactor dashboard');
         expect(active).not.toContain('>Start round</button>');
+        expect(active).not.toContain('Copy invite link');
         expect(active).toContain('>Bot 3</strong>');
       }
     });
@@ -269,4 +270,65 @@ it('reflects synchronized bot ownership, readiness and a successful host launch'
     await Promise.all([host.leave(), guest.leave()]);
     await harness.close();
   }
+});
+
+it('renders snapshot countdowns, exact resources, exposure, repair and incidents only during play', () => {
+  const state = new SynchronizedRoomState({ phase: 'lobby', durationTicks: 180 });
+  const render = () => renderEntry('/', {
+    status: 'connected', roomId: 'room', state: { ...state.toJSON(), orderedSeatIds: [] },
+  });
+  expect(render()).not.toContain('Reactor dashboard');
+
+  state.phase = 'active';
+  expect(render()).toContain('>03:00</strong>');
+  expect(render()).toContain('No active incident');
+  expect(render()).toContain('Pending request');
+
+  state.elapsedTicks = 121;
+  state.temperature = 80;
+  state.energy = 0;
+  state.integrity = 59;
+  state.criticalExposureTicks = 3;
+  state.activeIncident = 'structural-instability';
+  state.coordinatedRepairRequest = new CooperationRequestState({ requestingSeatId: 'crew', lastEligibleTick: 129 });
+  state.crew.set('crew', new CrewSeatState({ displayName: 'Alex' }));
+  const active = render();
+  expect(active).toContain('>00:59</strong>');
+  for (const value of [80, 0, 59]) {
+    expect(active).toContain(`<meter min="0" max="100" value="${value}"`);
+    expect(active).toContain(`>${value}<span> / 100</span>`);
+  }
+  expect(active.match(/>Critical<\/span>/g)).toHaveLength(2);
+  expect(active.match(/>Warning<\/span>/g)).toHaveLength(1);
+  expect(active).toContain('3 consecutive ticks');
+  expect(active).toContain('Awaiting confirmation');
+  expect(active).toContain('Requested by Alex.');
+  expect(active).toContain('through round tick 129');
+  expect(active).toContain('Structural instability');
+  expect(active).not.toContain('00:00 remaining');
+
+  state.incidentExpirationTick = 125;
+  state.cooperationComplete = true;
+  state.coordinatedRepairRequest = undefined;
+  expect(render()).toContain('00:04 remaining');
+  expect(render()).toContain('>Complete</dd>');
+
+  state.phase = 'ended';
+  expect(render()).toContain('Round ended.');
+  expect(render()).not.toContain('Reactor dashboard');
+  state.phase = 'lobby';
+  expect(render()).not.toContain('Reactor dashboard');
+});
+
+it.each([
+  [65, 20, 60, ['Stable', 'Stable', 'Stable']],
+  [66, 19, 1, ['Warning', 'Warning', 'Warning']],
+  [79, 1, 0, ['Warning', 'Warning', 'Critical']],
+  [80, 0, 60, ['Critical', 'Critical', 'Stable']],
+] as const)('labels resource conditions at %i / %i / %i', (temperature, energy, integrity, conditions) => {
+  const markup = renderEntry('/', {
+    status: 'connected', roomId: 'room', state: { ...connectedRoom('active'), temperature, energy, integrity },
+  });
+  expect([...markup.matchAll(/class="resource-condition"[^>]*>(\w+)<\/span>/g)].map((match) => match[1]))
+    .toEqual(conditions);
 });

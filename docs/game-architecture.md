@@ -187,6 +187,8 @@ The same snapshot, seat ID, and caller-supplied request ID produce the same deci
 
 The room snapshot publishes authoritative temperature, energy, integrity, elapsed and duration ticks, and consecutive critical exposure ticks. Round time remaining is the duration minus elapsed ticks while active, and zero after termination. The active incident and expiration tick provide the incident countdown. Coordinated repair and emergency shutdown each expose their pending request, public requesting seat, and inclusive confirmation deadline. The snapshot also carries cooperation completion, shutdown usage, and the final outcome and reason.
 
+The browser switches to the reactor dashboard when the synchronized phase becomes active. It shows exact readings, the round and incident countdowns, critical heat exposure, the required coordinated repair, and the crew roster. Resource indicators show Warning outside the deadline stability targets and Critical for temperature at 80 or above, empty energy reserves, or zero integrity. All display values update from room snapshots.
+
 The snapshot retains the 32 newest round events in sequence order. A fresh round resets the feed. Events mark round start and end, incident start and end, entry into and recovery from critical exposure, and the opening, expiration, or completion of cooperative requests. Terminal cleanup clears pending state, with the round-ended event identifying the outcome. Repeated acknowledgements and unchanged telemetry do not add events. The feed carries only public round data. Action acknowledgements, including rejection reasons and client request IDs, stay on the originating connection.
 
 ## Example timelines

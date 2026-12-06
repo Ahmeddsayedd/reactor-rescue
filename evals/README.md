@@ -1,6 +1,6 @@
 # Agent evaluations
 
-The runner discovers immediate child directories with lowercase, hyphen-separated IDs. The [issue-start](issue-start/README.md) and [PR preparation](prepare-pr/README.md) evaluations are available. The game-rule evaluation belongs to #113. Real model trials belong to #115.
+The runner discovers immediate child directories with lowercase, hyphen-separated IDs. The [issue-start](issue-start/README.md), [PR preparation](prepare-pr/README.md), and [server-authoritative game-rule](game-rule/README.md) evaluations are available. Real model trials belong to #115.
 
 ```text
 evals/

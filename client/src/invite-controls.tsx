@@ -58,15 +58,18 @@ export function InviteControls({ page }: { page: URL }) {
     }
     const localSeat = snapshot.seatId ? state?.crew[snapshot.seatId] : undefined;
     const acknowledgement = snapshot.lastActionAcknowledgement;
-    return <div className="invite-controls">
-      <p className="crew-local-identity" role="status">
-        {localSeat ? <>You are <strong>{localSeat.displayName}</strong></> : 'Connected. Waiting to confirm your seat.'}
-      </p>
-      {snapshot.error && <p role="alert">{snapshot.error}</p>}
-      {code ? <ShareInvite key={code} code={code} link={state?.phase === 'lobby' ? createInviteLink(page, code) : undefined} />
-        : <p role="status">Waiting for the room code.</p>}
-      {localSeat && state?.phase === 'lobby' && <DisplayNameForm key={snapshot.seatId} displayName={localSeat.displayName}
-        acknowledgement={acknowledgement} onSave={(displayName) => sendLobbyIntent({ kind: 'set-display-name', displayName })} />}
+    return <div className="invite-controls connected-lobby">
+      <section className="lobby-room-tools" aria-labelledby="crew-lobby-title">
+        <h2 id="crew-lobby-title">Crew lobby</h2>
+        <p className="crew-local-identity" role="status">
+          {localSeat ? <>You are <strong>{localSeat.displayName}</strong></> : 'Connected. Waiting to confirm your seat.'}
+        </p>
+        {snapshot.error && <p role="alert">{snapshot.error}</p>}
+        {code ? <ShareInvite key={code} code={code} link={state?.phase === 'lobby' ? createInviteLink(page, code) : undefined} />
+          : <p role="status">Waiting for the room code.</p>}
+        {localSeat && state?.phase === 'lobby' && <DisplayNameForm key={snapshot.seatId} displayName={localSeat.displayName}
+          acknowledgement={acknowledgement} onSave={(displayName) => sendLobbyIntent({ kind: 'set-display-name', displayName })} />}
+      </section>
       {state?.phase === 'lobby' && <LobbyControls room={state} localSeatId={snapshot.seatId}
         connection={connection} onAction={sendLobbyIntent} />}
       <button type="button" onClick={() => void connection.leave()}>Leave room</button>

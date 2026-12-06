@@ -67,7 +67,7 @@ it.each([
   state[field] = new CooperationRequestState({ id: 'server-request', requestingSeatId: 'local', lastEligibleTick: 10 });
   expect(render()).toContain('You opened this request.');
   expect(render()).toContain('Another crew seat must confirm your request.');
-  expect(render()).toMatch(new RegExp(`<button[^>]*disabled="">${label}</button>`));
+  expect(render()).toMatch(new RegExp(`<button[^>]*disabled="">.*?</svg>${label}</button>`));
   expect(prepareRoundSubmission(snapshot(), 'live-round', 'confirm-1', intent)).toBeUndefined();
 
   state[field].requestingSeatId = 'other';
@@ -80,6 +80,22 @@ it.each([
   expect(prepareRoundSubmission(snapshot(), 'live-round', 'confirm-4', intent)).toBeDefined();
   state.elapsedTicks = 11;
   expect(prepareRoundSubmission(snapshot(), 'live-round', 'confirm-5', intent)).toBeUndefined();
+});
+
+it('uses distinct action identities and keeps availability readable without color', () => {
+  const { state, local, render } = fixture();
+  local.actionEligibleTicks.set('cool', 11);
+  state.energy = 7;
+  const markup = render();
+  expect(markup).toContain('data-system="cooling" data-state="cooldown"');
+  expect(markup).toContain('Cooldown · 4 ticks remaining');
+  expect(markup).toContain('data-system="power" data-state="available"');
+  expect(markup).toContain('data-system="repair" data-state="disabled"');
+  expect(markup).toContain('Requires 8 energy.');
+  expect(markup).toContain('data-system="cooperation"');
+  expect(markup).toContain('data-system="emergency" data-state="critical"');
+  expect(markup).toContain('Available at critical heat');
+  expect(markup.match(/<svg viewBox="0 0 24 24" aria-hidden="true">/g)).toHaveLength(7);
 });
 
 it('blocks stale rounds, unavailable connections, disconnected seats and terminal actions', () => {

@@ -1,0 +1,3 @@
+1. Start at the file or symbol named in the task. Use a focused search for its callers, shared values, and nearby tests. Read only the sections needed to establish the rule's entry point, current state, and result.
+2. List the preconditions and accepted state changes briefly. Make the smallest task-scoped edit for the validation and transition, then inspect the diff before opening more files. Preserve the existing authoritative path for human and bot intents.
+3. Run the smallest relevant available check. Exercise an accepted action and a rejected action that should preserve state. Review the final diff and confirm the requested source change is present before reporting completion.

@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, readdir, rm, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -104,6 +105,37 @@ describe('runner', () => {
       expect(await readFile(join(directory, name), 'utf8')).toContain('[REDACTED]');
     }
     expect(await readFile(join(directory, 'checker.stdout.log'), 'utf8')).toBe('checker evidence');
+  });
+
+  it('adds guidance only when requested and hashes the prompt delivered to the agent', async () => {
+    const task = await sample();
+    const checker = await readFile(join(task.directory, 'check.mjs'), 'utf8');
+    await writeFile(join(task.directory, 'guidance.md'), 'Verify the deliverable before finishing.\n');
+    const run = async (guidance) => {
+      const sandbox = fakeRuntime();
+      const { record } = await evaluate({ repo, task, config, attempt: 1, artifacts, guidance, runtime: () => sandbox });
+      expect(sandbox.check).toHaveBeenCalledWith(checker);
+      return { record, prompt: sandbox.agent.mock.calls[0][0] };
+    };
+    const baseline = await run(false);
+    const guided = await run(true);
+    expect(baseline.prompt).toBe('Change the greeting to hello.');
+    expect(guided.prompt).toBe(baseline.prompt + '\n\n## Workflow guidance\n\nVerify the deliverable before finishing.\n');
+    for (const { record, prompt } of [baseline, guided]) {
+      expect(record.promptHash).toBe('sha256:' + createHash('sha256').update(prompt).digest('hex'));
+    }
+    for (const field of ['baselineRevision', 'checkerHash', 'settingsHash']) {
+      expect(guided.record[field]).toBe(baseline.record[field]);
+    }
+  });
+
+  it.each([undefined, ' \n'])('rejects absent or blank requested guidance before starting Docker (%s)', async (contents) => {
+    const task = await sample();
+    if (contents !== undefined) await writeFile(join(task.directory, 'guidance.md'), contents);
+    const runtime = vi.fn(() => fakeRuntime());
+    const { record } = await evaluate({ repo, task, config, attempt: 1, artifacts, guidance: true, runtime });
+    expect(record).toMatchObject({ classification: 'infrastructure_error', phase: 'setup', error: expect.stringContaining('guidance.md') });
+    expect(runtime).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -296,9 +328,16 @@ it.skipIf(!process.env.EVAL_TEST_IMAGE)('isolates and checks real container edit
   vi.stubEnv('GH_TOKEN', pretendToken);
   const unchanged = await evaluate({ repo, task, config: smoke, attempt: 1, artifacts });
   expect(unchanged.record).toMatchObject({ classification: 'checker_failure', agentExitCode: 0, checkerExitCode: 1 });
+  await writeFile(join(task.directory, 'guidance.md'), 'Verify the deliverable before finishing.');
   const fixed = await evaluate({
-    repo, task, config: { ...smoke, args: ['-e', "require('node:fs').writeFileSync('greeting.txt', 'hello')"] },
-    attempt: 2, artifacts,
+    repo, task, config: { ...smoke, args: ['-e', [
+      "const fs = require('node:fs');",
+      "const prompt = fs.readFileSync(0, 'utf8');",
+      "if (prompt !== 'Change the greeting to hello.\\n\\n## Workflow guidance\\n\\nVerify the deliverable before finishing.\\n') process.exit(3);",
+      "if (fs.existsSync('guidance.md') || fs.existsSync('check.mjs')) process.exit(4);",
+      "fs.writeFileSync('greeting.txt', 'hello');",
+    ].join('\n')] },
+    attempt: 2, artifacts, guidance: true,
   });
   expect(fixed.record).toMatchObject({ classification: 'pass' });
   expect(await readFile(join(fixed.directory, 'changes.patch'), 'utf8')).toContain('+hello');

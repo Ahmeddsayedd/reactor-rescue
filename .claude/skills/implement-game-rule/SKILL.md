@@ -10,7 +10,7 @@ In Claude Code, invoke `/implement-game-rule ISSUE_NUMBER`. In Codex, ask `Use t
 ## Establish the rule contract
 
 1. Read [CLAUDE.md](../../../CLAUDE.md) and use [start-issue](../start-issue/SKILL.md) to start or resume the authorized issue. Read its **Goal** and **Done when** checklist. Map each criterion to an observable behavior and resolve ambiguities that affect gameplay before implementing them.
-2. Inspect the current branch before selecting an implementation point. The repository baseline has a React landing page in `client/src/`, an HTTP health endpoint and its tests in `server/src/`, and shared health definitions in `shared/src/`. Game state, multiplayer transport, and bots are planned at that baseline. Locate any gameplay code introduced since then, including state ownership, action dispatch, and terminal conditions. Reuse established paths and add only the pieces required by the issue.
+2. Start at the rule file or action symbol named in the issue. Use `rg` in `server/src` and `shared/src` to find its dispatcher, state, shared constants, and closest tests. Read only the sections needed to establish the rule's entry point and contract. Reuse established paths.
 3. Define the accepted action shape and value ranges, which actor can act, the required game phase or turn, and relevant resource and target constraints. Specify the transition from the current authoritative state, including resource costs, event order, and applicable win or loss evaluation. Define the successful result and the rejection result, including which state and effects must remain unchanged. Derive actor identity and current state on the server. Treat submitted actions as untrusted intent.
 
 ## Test the contract and implement the transition
@@ -21,7 +21,7 @@ In Claude Code, invoke `/implement-game-rule ISSUE_NUMBER`. In Codex, ask `Use t
 
 ## Validate and hand off
 
-7. Run `npm test -- TEST_FILE` with the actual rule test path and exercise affected integration tests. Then run `npm run check` and `npm run build`. Update affected documentation for behavior, action contracts, or gameplay examples. Record actual results and any outstanding criteria.
+7. Work in small changes. Add the focused tests, implement the validation and transition, then inspect the diff before broadening the search or edit. Run `npm test -- TEST_FILE` with the actual rule test path, then affected integration tests, `npm run check`, and `npm run build`. Verify that the final diff contains the requested change. Update affected documentation and record actual results and outstanding criteria.
 8. Use [prepare-pr](../prepare-pr/SKILL.md) with the same issue number. Include evidence for each criterion and known limitations. Hand off at QA after required checks pass and stop for human review.
 
 ## Example of a future reactor cooling action

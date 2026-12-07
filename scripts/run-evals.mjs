@@ -141,7 +141,7 @@ async function resolveHarnessRevision(signal) {
 }
 
 export async function evaluate({
-  repo = root, task, config, attempt, artifacts, signal, harnessRevision, runtime = containerRuntime,
+  repo = root, task, config, attempt, artifacts, signal, harnessRevision, guidance = false, runtime = containerRuntime,
 }) {
   const directory = await mkdtemp(join(artifacts, `${task.id}-${attempt}-`));
   const start = performance.now();
@@ -173,7 +173,12 @@ export async function evaluate({
   let scratch;
   let sandbox;
   try {
-    const prompt = await regularFile(join(task.directory, 'task.md'));
+    let prompt = await regularFile(join(task.directory, 'task.md'));
+    if (guidance) {
+      const checklist = (await regularFile(join(task.directory, 'guidance.md'))).trim();
+      if (!checklist) throw new EvalError('guidance.md must contain workflow guidance');
+      prompt += '\n\n## Workflow guidance\n\n' + checklist + '\n';
+    }
     const checker = await regularFile(join(task.directory, 'check.mjs'));
     record.promptHash = digest(prompt);
     record.checkerHash = digest(checker);
@@ -271,10 +276,10 @@ async function main() {
   const { values, positionals } = parseArgs({ options: {
     list: { type: 'boolean' }, all: { type: 'boolean' }, task: { type: 'string' },
     config: { type: 'string' }, attempts: { type: 'string' }, help: { type: 'boolean' },
-    compare: { type: 'boolean' },
+    compare: { type: 'boolean' }, guidance: { type: 'boolean' },
   }, allowPositionals: true });
   if (values.help) {
-    console.log('node scripts/run-evals.mjs (--list | --all | --task ID) [--config FILE] [--attempts N]');
+    console.log('node scripts/run-evals.mjs (--list | --all | --task ID) [--config FILE] [--attempts N] [--guidance]');
     console.log('node scripts/run-evals.mjs --compare BASELINE_SUMMARY SUBSEQUENT_SUMMARY');
     return 0;
   }
@@ -322,6 +327,7 @@ async function main() {
         if (interrupted) return interrupted === 'SIGINT' ? 130 : 143;
         const { record, directory } = await evaluate({
           repo: root, task, config, attempt, artifacts, harnessRevision, signal: controller.signal,
+          guidance: values.guidance,
         });
         results.push({ ...record, directory: basename(directory) });
         console.log(`${task.id} attempt ${attempt} ${record.classification} ${directory}`);

@@ -8,6 +8,7 @@ evals/
   README.md
   <task-id>/
     task.md          agent prompt, starting context, and observable acceptance criteria
+    guidance.md      optional workflow checklist for guided runs
     baseline.json    {"revision":"<full commit hash>"} or {"fixture":"fixture"}
     check.mjs        trusted Node.js checker
     fixture/         source files when the baseline uses a fixture
@@ -29,6 +30,8 @@ node scripts/run-evals.mjs --all --attempts 3 --config evals/codex.local.json
 ```
 
 `--all` runs tasks in ID order, sequentially. `--attempts` runs 1–10 fresh attempts per selected task. `--list` works without Docker. Runs fail with an input error if no tasks match.
+
+For the guided follow-up in #117, run `node scripts/run-evals.mjs --all --guidance --config evals/codex.local.json` with the same baseline configuration. The runner requires a nonempty regular `guidance.md` for each selected task and appends it to the agent's stdin prompt. The sidecar stays outside the candidate workspace and checker container. Runs without the flag keep the original prompt bytes. The recorded prompt hash covers the text delivered to the agent, so comparison will flag the intentional prompt change. See the [failure-to-change mapping](../docs/baseline-harness-improvements.md).
 
 ### Codex CLI
 

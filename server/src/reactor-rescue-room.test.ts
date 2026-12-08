@@ -1,13 +1,18 @@
-import { matchMaker } from '@colyseus/core';
+import { ErrorCode, matchMaker } from '@colyseus/core';
+import { Client, type SeatReservation } from '@colyseus/sdk';
 import { expect, it, vi } from 'vitest';
 import { startMultiplayerHarness, waitForRoomState } from '../test/multiplayer-harness.ts';
-import { REACTOR_RESCUE_ROOM } from '../../shared/src/multiplayer.ts';
+import {
+  ACTION_MESSAGE, ADMISSION_UNAVAILABLE_MATCHMAKE_CODE, MULTIPLAYER_PROTOCOL_VERSION, REACTOR_RESCUE_ROOM,
+} from '../../shared/src/multiplayer.ts';
 import { normalizeRoomCode } from '../../shared/src/room-code.ts';
-import { ReactorRescueRoom } from './reactor-rescue-room.ts';
+import { LOBBY_EXPIRATION_MS, ReactorRescueRoom } from './reactor-rescue-room.ts';
 import type { SynchronizedRoomState } from './room-state.ts';
 
 it('lets separate clients join by a normalized code and expires it on disposal', async () => {
   const harness = await startMultiplayerHarness({});
+  let now = 0;
+  const clock = vi.spyOn(performance, 'now').mockImplementation(() => now);
   const lookup = (code: string) => fetch(`${harness.origin}/room-code?${new URLSearchParams({ code })}`);
   try {
     const host = await harness.createRoom<SynchronizedRoomState>(REACTOR_RESCUE_ROOM);
@@ -39,6 +44,11 @@ it('lets separate clients join by a normalized code and expires it on disposal',
     await host.leave();
     expect((await lookup(roomCode)).status).toBe(200);
     await guest.leave();
+    const room = matchMaker.getLocalRoomById(host.roomId);
+    await vi.waitFor(() => expect(room?.clients).toHaveLength(0));
+    now = LOBBY_EXPIRATION_MS - 1;
+    expect((await lookup(roomCode)).status).toBe(200);
+    now++;
     await vi.waitFor(async () => {
       const expired = await lookup(roomCode);
       expect(expired.status).toBe(404);
@@ -48,6 +58,7 @@ it('lets separate clients join by a normalized code and expires it on disposal',
     expect(remaining.status).toBe(200);
     await expect(remaining.json()).resolves.toEqual({ roomId: other.roomId });
   } finally {
+    clock.mockRestore();
     await harness.close();
   }
 });
@@ -84,6 +95,8 @@ it('creates production rooms with independent authoritative state', async () => 
 
 it('disposes an empty production room while another room keeps serving clients', async () => {
   const harness = await startMultiplayerHarness({});
+  let now = 0;
+  const clock = vi.spyOn(performance, 'now').mockImplementation(() => now);
   try {
     const first = await harness.createRoom(REACTOR_RESCUE_ROOM);
     const peer = await harness.joinRoom(first.roomId);
@@ -98,12 +111,15 @@ it('disposes an empty production room while another room keeps serving clients',
     expect(room.clock.running).toBe(true);
     expect(room.clock.delayed).toHaveLength(1);
     await peer.leave();
+    await vi.waitFor(() => expect(room.clients).toHaveLength(0));
+    now = LOBBY_EXPIRATION_MS;
     await vi.waitFor(() => {
       expect(matchMaker.getLocalRoomById(first.roomId)).toBeUndefined();
       expect(room.clock.running).toBe(false);
       expect(room.clock.delayed).toHaveLength(0);
     });
-    await expect(harness.joinRoom(first.roomId)).rejects.toThrow();
+    await expect(harness.joinRoom(first.roomId))
+      .rejects.toMatchObject({ code: ErrorCode.MATCHMAKE_INVALID_ROOM_ID });
 
     expect(other.connection.isOpen).toBe(true);
     expect(otherRoom.clock.running).toBe(true);
@@ -119,6 +135,109 @@ it('disposes an empty production room while another room keeps serving clients',
     expect(otherRoom.clock.running).toBe(false);
     expect(matchMaker.getLocalRoomById(other.roomId)).toBeUndefined();
   } finally {
+    clock.mockRestore();
+    await harness.close();
+  }
+});
+
+it('cancels the empty-lobby deadline for a returning human and starts a fresh grace period after departure', async () => {
+  const harness = await startMultiplayerHarness({});
+  let now = 0;
+  const clock = vi.spyOn(performance, 'now').mockImplementation(() => now);
+  try {
+    const host = await harness.createRoom<SynchronizedRoomState>(REACTOR_RESCUE_ROOM);
+    await waitForRoomState(host, (state) => Boolean(state.roomCode));
+    const room = matchMaker.getLocalRoomById(host.roomId);
+    if (!(room instanceof ReactorRescueRoom)) throw new Error('Expected a live production room');
+    await host.leave();
+    await vi.waitFor(() => expect(room.state.crew.size).toBe(0));
+
+    now = LOBBY_EXPIRATION_MS - 1;
+    const replacement = await harness.joinRoom<SynchronizedRoomState>(host.roomId);
+    await waitForRoomState(replacement, (state) => Boolean(state.hostSeatId));
+    replacement.send(ACTION_MESSAGE, { scope: 'lobby', requestId: 'bot', intent: { kind: 'add-bot' } });
+    await waitForRoomState(replacement, (state) => state.crew.size === 2);
+    now = 2 * LOBBY_EXPIRATION_MS;
+    room.onBeforePatch();
+    expect(replacement.connection.isOpen).toBe(true);
+
+    await replacement.leave();
+    await vi.waitFor(() => expect(room.state.hostSeatId).toBeUndefined());
+    expect([...room.state.crew.values()]).toEqual([expect.objectContaining({ isBot: true })]);
+    now = 3 * LOBBY_EXPIRATION_MS - 1;
+    expect(room.expireLobbyIfDue()).toBe(false);
+    now++;
+    expect(room.expireLobbyIfDue()).toBe(true);
+    expect(room.expireLobbyIfDue()).toBe(false);
+    await vi.waitFor(() => expect(matchMaker.getLocalRoomById(host.roomId)).toBeUndefined());
+  } finally {
+    clock.mockRestore();
+    await harness.close();
+  }
+});
+
+it('rejects new and reserved joins at the deadline before the next room patch', async () => {
+  const harness = await startMultiplayerHarness({});
+  let now = 0;
+  const clock = vi.spyOn(performance, 'now').mockImplementation(() => now);
+  try {
+    const host = await harness.createRoom<SynchronizedRoomState>(REACTOR_RESCUE_ROOM);
+    const state = await waitForRoomState(host, (snapshot) => Boolean(snapshot.roomCode));
+    const room = matchMaker.getLocalRoomById(host.roomId);
+    if (!(room instanceof ReactorRescueRoom)) throw new Error('Expected a live production room');
+    const response = await fetch(`${harness.origin}/matchmake/joinById/${host.roomId}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ protocolVersion: MULTIPLAYER_PROTOCOL_VERSION }),
+    });
+    expect(response.ok).toBe(true);
+    const reservation: SeatReservation = await response.json();
+    await host.leave();
+    await vi.waitFor(() => expect(room.state.crew.size).toBe(0));
+    room.patchRate = null;
+    now = LOBBY_EXPIRATION_MS;
+    await expect(harness.joinRoom(host.roomId))
+      .rejects.toMatchObject({ code: ADMISSION_UNAVAILABLE_MATCHMAKE_CODE });
+    await expect(new Client(harness.origin).consumeSeatReservation(reservation))
+      .rejects.toMatchObject({ code: ADMISSION_UNAVAILABLE_MATCHMAKE_CODE });
+    expect(room.state.crew.size).toBe(0);
+
+    const expired = await fetch(`${harness.origin}/room-code?code=${state.roomCode}`);
+    expect(expired.status).toBe(404);
+    await expect(expired.json()).resolves.toEqual({ error: 'expired-room-code' });
+    await vi.waitFor(() => expect(matchMaker.getLocalRoomById(host.roomId)).toBeUndefined());
+  } finally {
+    clock.mockRestore();
+    await harness.close();
+  }
+});
+
+it('expires a newly created lobby whose creator never consumes its reservation', async () => {
+  const harness = await startMultiplayerHarness({});
+  let now = 0;
+  const clock = vi.spyOn(performance, 'now').mockImplementation(() => now);
+  try {
+    const response = await fetch(`${harness.origin}/matchmake/create/${REACTOR_RESCUE_ROOM}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ protocolVersion: MULTIPLAYER_PROTOCOL_VERSION }),
+    });
+    expect(response.ok).toBe(true);
+    const reservation: SeatReservation = await response.json();
+    const room = matchMaker.getLocalRoomById(reservation.roomId);
+    if (!(room instanceof ReactorRescueRoom)) throw new Error('Expected a lobby from matchmaking');
+    expect(room.state.crew.size).toBe(0);
+    const lookup = () => fetch(`${harness.origin}/room-code?code=${room.state.roomCode}`);
+
+    now = LOBBY_EXPIRATION_MS - 1;
+    expect((await lookup()).status).toBe(200);
+    now++;
+    await vi.waitFor(() => expect(matchMaker.getLocalRoomById(room.roomId)).toBeUndefined());
+    const expired = await lookup();
+    expect(expired.status).toBe(404);
+    await expect(expired.json()).resolves.toEqual({ error: 'expired-room-code' });
+  } finally {
+    clock.mockRestore();
     await harness.close();
   }
 });

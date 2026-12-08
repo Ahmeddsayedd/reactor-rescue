@@ -25,7 +25,7 @@ The [public multiplayer preview](https://reactor-rescue.onrender.com) launched o
 
 Render Free can spin down after 15 idle minutes. Allow about a minute for the first request to wake the service. Restarts and spin-downs clear active rooms and invite codes. [Render Free plan](https://render.com/docs/free)
 
-Choose a **Crew size** of two, three, or four, then select **Create room** and **Copy invite link**. Invitations use `/?invite=ABCD23` on the application's current origin and contain only the public six-character room code. Open the link in another browser or tab and select **Join room**. Codes are case-insensitive. A full room or a room with an active round rejects new players. A room's invitation expires when its last connection leaves and the room is disposed.
+Choose a **Crew size** of two, three, or four, then select **Create room** and **Copy invite link**. Invitations use `/?invite=ABCD23` on the application's current origin and contain only the public six-character room code. Open the link in another browser or tab and select **Join room**. Codes are case-insensitive. A full room or a room with an active round rejects new players. A lobby with no humans expires after 60 seconds unless a human joins first. Expiration retires its invitation code. [Lobby lifecycle](docs/game-architecture.md#room-and-round-lifecycle).
 
 The invite URL uses the page origin. In development, invitations use the Vite origin. In production, the page, room-code lookup, matchmaking, and WebSockets share the Node server's origin.
 

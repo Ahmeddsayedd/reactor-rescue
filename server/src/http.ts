@@ -84,7 +84,14 @@ export function createMultiplayerServer(serveClient?: RequestListener) {
     }
 
     const query = request.url?.slice(ROOM_CODE_PATH.length);
-    const result = roomCodes.resolve(new URLSearchParams(query).get('code') ?? '');
+    const code = new URLSearchParams(query).get('code') ?? '';
+    let result = roomCodes.resolve(code);
+    if (result.roomId) {
+      const room = matchMaker.getLocalRoomById(result.roomId);
+      if (room instanceof ReactorRescueRoom && room.expireLobbyIfDue()) {
+        result = roomCodes.resolve(code);
+      }
+    }
     const status = 'roomId' in result ? 200 : result.error === 'invalid-room-code' ? 400 : 404;
     response.writeHead(status, {
       'Access-Control-Allow-Origin': '*',

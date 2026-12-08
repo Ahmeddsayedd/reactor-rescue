@@ -34,3 +34,16 @@ it('fails safely when the retry budget is exhausted', () => {
   expect(() => codes.assign('second')).toThrow('room-code-unavailable');
   expect(codes.resolve('ABCD23')).toEqual({ roomId: 'first' });
 });
+
+it('keeps a retired code expired through repeated cleanup without affecting live codes', () => {
+  const draws = ['ABCD23', 'EFGH45'];
+  const codes = new RoomCodes(() => draws.shift()!);
+  const retired = codes.assign('discarded');
+  const live = codes.assign('live');
+
+  codes.release(retired);
+  codes.release(retired);
+
+  expect(codes.resolve(retired.toLowerCase())).toEqual({ error: 'expired-room-code' });
+  expect(codes.resolve(live)).toEqual({ roomId: 'live' });
+});

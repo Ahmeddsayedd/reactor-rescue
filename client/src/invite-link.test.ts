@@ -1,4 +1,6 @@
+import { matchMaker } from '@colyseus/core';
 import { expect, it, vi } from 'vitest';
+import { LOBBY_EXPIRATION_MS } from '../../server/src/reactor-rescue-room.ts';
 import { startMultiplayerHarness } from '../../server/test/multiplayer-harness.ts';
 import { createInviteLink, readInviteLink } from './invite-link.ts';
 import { createRoomConnection } from './room-connection.ts';
@@ -25,6 +27,8 @@ it('joins the invited production room through an independent connection and repo
   const host = createRoomConnection(harness.origin);
   const guest = createRoomConnection(harness.origin.replace('http:', 'ws:'));
   const other = createRoomConnection(harness.origin);
+  let now = 0;
+  const clock = vi.spyOn(performance, 'now').mockImplementation(() => now);
   try {
     expect(await host.create()).toBe(true);
     expect(await other.create()).toBe(true);
@@ -44,18 +48,21 @@ it('joins the invited production room through an independent connection and repo
     }));
     expect(hostSnapshot.roomId).not.toBe(otherSnapshot.roomId);
 
+    const room = matchMaker.getLocalRoomById(hostSnapshot.roomId);
+    if (!room) throw new Error('Expected the invited room to be running');
     await guest.leave();
     await host.leave();
-    await vi.waitFor(async () => {
-      expect(await guest.joinByCode(invite.code)).toBe(false);
-      expect(guest.getSnapshot()).toMatchObject({ status: 'error', errorCode: 'room-unavailable', error: expect.stringContaining('expired') });
-    });
+    await vi.waitFor(() => expect(room.clients).toHaveLength(0));
+    now = LOBBY_EXPIRATION_MS;
+    expect(await guest.joinByCode(invite.code)).toBe(false);
+    expect(guest.getSnapshot()).toMatchObject({ status: 'error', errorCode: 'room-unavailable', error: expect.stringContaining('expired') });
     const unknown = ['AAAAAA', 'BBBBBB', 'CCCCCC'].find((code) => code !== invite.code && code !== otherSnapshot.state?.roomCode)!;
     expect(await guest.joinByCode(unknown)).toBe(false);
     expect(guest.getSnapshot()).toMatchObject({ status: 'error', errorCode: 'room-unavailable', error: expect.stringContaining('No room matches') });
     expect(await guest.joinByCode('OO0000')).toBe(false);
     expect(guest.getSnapshot()).toMatchObject({ status: 'error', errorCode: 'invalid-room-code' });
   } finally {
+    clock.mockRestore();
     try {
       await Promise.all([guest.leave(), host.leave(), other.leave()]);
     } finally {

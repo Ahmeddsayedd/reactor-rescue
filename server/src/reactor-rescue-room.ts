@@ -22,6 +22,7 @@ import { dispatchRoundAction, type RoundActionSource } from './round-action-disp
 import { captureRoundCrew, createRoundSummary } from './round-summary.ts';
 
 const BOT_DECISION_INTERVAL_TICKS = 2;
+export const LOBBY_EXPIRATION_MS = 60_000;
 
 function isCrewSize(value: unknown) {
   return value === 2 || value === 3 || value === 4;
@@ -32,6 +33,7 @@ export class ReactorRescueRoom extends Room<{ state: SynchronizedRoomState }> {
   readonly #seatsBySession = new Map<string, string>();
   #nextJoinOrder = 1;
   #code?: string;
+  #lobbyDeadline?: number;
   #roundTimer?: Delayed;
   #simulation?: ReturnType<typeof initializeReactorSimulation>;
   #roundCrew: RoundSummary['crew'] = [];
@@ -61,11 +63,32 @@ export class ReactorRescueRoom extends Room<{ state: SynchronizedRoomState }> {
     this.setState(state);
     this.#code = this.#roomCodes.assign(this.roomId);
     state.roomCode = this.#code;
+    this.autoDispose = false;
+    this.#lobbyDeadline = performance.now() + LOBBY_EXPIRATION_MS;
     this.onMessage<unknown>(ACTION_MESSAGE, (client, message) => this.#handleAction(client, message));
   }
 
+  #isLobbyExpired() {
+    return this.state.phase === 'lobby' && this.#lobbyDeadline !== undefined
+      && performance.now() >= this.#lobbyDeadline;
+  }
+
+  expireLobbyIfDue() {
+    if (!this.#code || !this.#isLobbyExpired()) return false;
+    // Close admission and retire the code before asynchronous Colyseus disposal.
+    this.#releaseRoomCode();
+    void this.disconnect();
+    return true;
+  }
+
+  #checkLobbyAdmission() {
+    if (!this.#code || this.state.phase !== 'lobby' || this.#isLobbyExpired()) {
+      throw new ServerError(ADMISSION_UNAVAILABLE_MATCHMAKE_CODE, 'admission-unavailable');
+    }
+  }
+
   checkAdmission() {
-    if (this.state.phase !== 'lobby') throw new ServerError(ADMISSION_UNAVAILABLE_MATCHMAKE_CODE, 'admission-unavailable');
+    this.#checkLobbyAdmission();
     if (this.hasReachedMaxClients()) throw new ServerError(ROOM_FULL_MATCHMAKE_CODE, 'room-full');
     if (this.locked) throw new ServerError(ADMISSION_UNAVAILABLE_MATCHMAKE_CODE, 'admission-unavailable');
   }
@@ -77,6 +100,7 @@ export class ReactorRescueRoom extends Room<{ state: SynchronizedRoomState }> {
   }
 
   onBeforePatch() {
+    this.expireLobbyIfDue();
     this.state.lobbyReady = this.isLobbyReady();
   }
 
@@ -106,8 +130,8 @@ export class ReactorRescueRoom extends Room<{ state: SynchronizedRoomState }> {
   }
 
   onJoin(client: Client, options: unknown) {
-    // A round can start after matchmaking has issued a seat reservation.
-    if (this.state.phase !== 'lobby') throw new ServerError(ADMISSION_UNAVAILABLE_MATCHMAKE_CODE, 'admission-unavailable');
+    // The lobby may launch or expire while a reservation is outstanding.
+    this.#checkLobbyAdmission();
     if (this.#seatsBySession.has(client.sessionId)) return;
     const seatId = randomUUID();
     const joinOrder = this.#nextJoinOrder++;
@@ -115,6 +139,7 @@ export class ReactorRescueRoom extends Room<{ state: SynchronizedRoomState }> {
       playerId: randomUUID(), displayName: `Player ${joinOrder}`, connected: true, joinOrder,
     });
     this.#seatsBySession.set(client.sessionId, seatId);
+    this.#lobbyDeadline = undefined;
     this.state.crew.set(seatId, player);
     this.state.lobbyReady = false;
     if (this.state.hostSeatId === undefined) this.#selectHost();
@@ -128,6 +153,9 @@ export class ReactorRescueRoom extends Room<{ state: SynchronizedRoomState }> {
     this.#seatsBySession.delete(client.sessionId);
     this.state.crew.delete(seatId);
     if (this.state.hostSeatId === seatId) this.#selectHost();
+    if (this.state.phase === 'lobby' && this.#seatsBySession.size === 0 && this.#code) {
+      this.#lobbyDeadline = performance.now() + LOBBY_EXPIRATION_MS;
+    }
   }
 
   async #handleAction(client: Client, message: unknown) {
@@ -319,6 +347,7 @@ export class ReactorRescueRoom extends Room<{ state: SynchronizedRoomState }> {
     recordReactorEvent(this.state, simulation.readings.elapsedTicks, { kind: 'round-started' });
     this.state.lobbyReady = false;
     this.state.phase = 'active';
+    this.autoDispose = true;
     this.#roundTimer = this.clock.setInterval(() => this.#advanceRound(roundId), 1_000);
   }
 
@@ -338,6 +367,7 @@ export class ReactorRescueRoom extends Room<{ state: SynchronizedRoomState }> {
     this.#resetRoundTelemetry();
     this.state.lobbyReady = false;
     this.state.phase = 'lobby';
+    this.autoDispose = false;
   }
 
   #resetRoundTelemetry() {
@@ -447,12 +477,19 @@ export class ReactorRescueRoom extends Room<{ state: SynchronizedRoomState }> {
     await this.setMatchmaking({ maxClients: humanCapacity });
   }
 
+  #releaseRoomCode() {
+    if (!this.#code) return;
+    this.#roomCodes.release(this.#code);
+    this.#code = undefined;
+  }
+
   onDispose() {
     this.#stopRoundTimer();
     this.#simulation = undefined;
     this.#roundCrew = [];
     this.#roundSummary = undefined;
     this.#seatsBySession.clear();
-    if (this.#code) this.#roomCodes.release(this.#code);
+    this.#lobbyDeadline = undefined;
+    this.#releaseRoomCode();
   }
 }

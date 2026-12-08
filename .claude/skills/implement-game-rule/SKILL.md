@@ -24,10 +24,9 @@ In Claude Code, invoke `/implement-game-rule ISSUE_NUMBER`. In Codex, ask `Use t
 7. Work in small changes. Add the focused tests, implement the validation and transition, then inspect the diff before broadening the search or edit. Run `npm test -- TEST_FILE` with the actual rule test path, then affected integration tests, `npm run check`, and `npm run build`. Verify that the final diff contains the requested change. Update affected documentation and record actual results and outstanding criteria.
 8. Use [prepare-pr](../prepare-pr/SKILL.md) with the same issue number. Include evidence for each criterion and known limitations. Hand off at QA after required checks pass and stop for human review.
 
-## Example of a future reactor cooling action
+## Shipped cooling example
 
-Suppose a future issue defines a cooling action that spends one coolant charge and reduces heat by two units with a floor of zero. Treat those values as illustrative. Confirm actual values and victory or defeat rules in the future issue.
+Use [the cooling handler](../../../server/src/reactor-simulation.ts), [shared constants](../../../shared/src/reactor-actions.ts), and [simulation tests](../../../server/src/reactor-simulation.test.ts) as a worked example. Confirm the approved rule before changing its behavior.
 
-- The active player submits a cooling intent. The server confirms the match is ongoing, the actor is eligible, the reactor can be cooled, and coolant is available. A bot submits the same intent through the same handler.
-- With heat at three and one charge, the accepted transition produces heat one and zero charges. With heat at one, it produces heat zero and spends one charge. An attempt with zero charges, an ineligible actor, or an ended match returns a rejection and preserves heat, charges, turn, and outcome.
-- If the future issue defines zero heat as a win, test that cooling from heat three leaves the match active and cooling from heat two records a win. Use fixed state fixtures. Cover loss boundaries only when the approved rule defines how cooling interacts with them.
+- An eligible human or scheduled bot submits a `cool` intent through the [round dispatcher](../../../server/src/round-action-dispatcher.ts). The handler checks that the seat's cooldown has expired and the reactor has sufficient energy.
+- Cooling spends energy, reduces temperature by the role's cooling amount down to a floor of zero, and sets the seat's cooldown. Tests cover exact energy, insufficient energy with unchanged gameplay state, the temperature floor, and acceptance on the exact cooldown expiry tick.

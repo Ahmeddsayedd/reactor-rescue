@@ -1,6 +1,6 @@
 # Reactor Rescue contributor instructions
 
-This file is the single source of repository-specific working instructions for AI coding agents and human contributors.
+This file is the authoritative source of repository-specific working instructions for AI coding agents and human contributors. The [contributor guide](CONTRIBUTING.md) summarizes the workflow, and [HARNESS.md](HARNESS.md) records its verification and evaluation evidence.
 
 ## Repository layout
 
@@ -16,7 +16,9 @@ This file is the single source of repository-specific working instructions for A
 - **Protocol and authority.** [multiplayer.ts](shared/src/multiplayer.ts) defines room and message names, matchmaking errors, typed intents and acknowledgements, and the protocol version. Create and join require an exact `protocolVersion` before a seat can be reserved. Bump the shared version for incompatible wire changes and deploy both sides together. The server owns the public [room schema](server/src/room-state.ts) and derives the actor and host privileges from the connection's private seat mapping. Clients render synchronized state and submit intents. Matchmaking and lobby actions reject client-supplied identity claims.
 - **Lobby actions.** Send typed requests on `action` and correlate `action-acknowledgement` replies using the request ID. Humans use `set-display-name`, `select-role`, and `set-ready` for their own seats. Marking ready requires a specialty, and changing specialty clears readiness. The host uses `set-crew-size` to choose two, three, or four seats, with a default of four. Capacity must cover connected humans, pending reservations, and configured bots. The host can add or remove a lobby bot. Bots claim unused specialties in table order. The host alone can send `launch-round` once every human seat is connected, assigned a specialty, and ready. Launch allocates a fresh round ID, switches to active at tick zero, and blocks further admissions, including outstanding reservations. Launch fills remaining seats with bots. The authoritative round clock schedules bot actions every two active ticks after evaluating the outcome. The host can return an ended round to the lobby with a replay intent. Reconnect holds are planned. See [game architecture](docs/game-architecture.md) for rule design.
 - **Browser adapter.** Create one adapter per room-flow owner with [createRoomConnection](client/src/room-connection.ts) and subscribe with `useRoomConnection`. Use `create(crewSize)`, `join(roomId)`, or `joinByCode(roomCode)` to connect, `sendAction(request)` to submit intent, and `leave()` to exit. The adapter supplies the protocol version, exposes connection errors and snapshots with `orderedSeatIds`, and uses the targeted `your-seat` message to identify the local seat. The last subscriber's cleanup releases the room. [invite-link.ts](client/src/invite-link.ts) builds frontend links using the public room code.
+- **Active-round dispatch.** The room derives the human source from its connection-to-seat map and the bot source from its scheduler. Both use [dispatchRoundAction](server/src/round-action-dispatcher.ts), which checks the intent shape, phase, round, seat and role, and remembers request outcomes per seat. Accepted intents invoke handlers in [reactor-simulation.ts](server/src/reactor-simulation.ts) against current server state. Rejected actions preserve gameplay state. The room publishes public readings, cooldown eligibility and cooperation state through the schema. Private simulation state and request history stay on the server.
 - **Runtime.** [runtime-config.ts](server/src/runtime-config.ts) validates `HOST` and `PORT`, which default to `127.0.0.1` and `3000`. Use a fixed port with Vite or a proxy. Port `0` is supported for direct backend testing. The adapter connects directly to the default backend in Vite development and uses the page origin in production. Set `VITE_COLYSEUS_ENDPOINT` for a different endpoint, including when a custom development port changes the browser's backend address. See [runtime configuration](README.md#server-runtime) and [invite deployment routing](README.md#invite-links).
+- **Deployment.** `npm run build` and `npm start` serve the built client and multiplayer backend from one origin. The [Render configuration](render.yaml) disables automatic deployments. The owner operates public deploys and records the deployed revision and playtest results. [Hosting and live verification](docs/render-hosting.md#live-verification).
 
 ## Commands
 
@@ -24,7 +26,7 @@ Use Node.js 24 LTS and its bundled npm on Windows or Linux. Select Node 24 befor
 
 | Command | Purpose |
 | --- | --- |
-| `npm install` | Install local dependencies. Review lockfile changes when changing dependencies. |
+| `npm install` | Update dependencies when the issue requires it. Review resulting lockfile changes. |
 | `npm ci` | Install exactly from the committed lockfile. CI uses this command. |
 | `npm run dev` | Start Vite and the watched Node HTTP server. Open the URL Vite prints. |
 | `npm run build` | Type-check, bundle the client, and compile the server and shared modules. |
@@ -48,11 +50,11 @@ Start with a GitHub issue. Check for an existing issue before creating one. Ever
 | Accepted | Only a human may move an issue from QA to Accepted. The issue must be Accepted before its PR can be merged. |
 | Done | The human or authorized project automation assigns this after merge. |
 
-Agents must never independently set **Accepted** or **Done**, approve a PR, or merge a PR. Passing checks provide validation evidence for human review. Only the four technical checks gate the agent handoff to QA. The ruleset also requires the separate Human acceptance commit status for merging. Expect it to be pending or failing until human review. The human reviews the PR, moves the issue to Accepted, and refreshes the acceptance status on the current head before merging. See [activation and freshness](docs/branch-protection.md#human-acceptance-activation).
+Agents must never set **Accepted** or **Done**, approve a PR, or merge a PR. Passing technical checks provide validation evidence for human review. QA also requires the local validation and review in the definition of done. The ruleset requires the separate Human acceptance commit status for merging. Expect it to be pending or failing until human review. The human reviews the PR, moves the issue to Accepted, and refreshes the acceptance status on the current head before merging. See [activation and freshness](docs/branch-protection.md#human-acceptance-activation).
 
 Start from a clean working tree and synchronize local `main` with `origin/main` using a fast-forward-only update. Branch from `main` using `type/issue-number-short-description`, for example `docs/9-agent-instructions`. Keep changes within the issue scope and review the diff before committing.
 
-Use meaningful incremental Conventional Commits and push completed increments regularly to the feature branch. Every agent-created commit must contain `Refs #N` on its own line in the body, using the actual issue number. Preserve authentic AI co-authorship trailers. Open one PR per issue targeting `main`, and include `Closes #N` with the actual issue number. Report actual validation results and monitor the required checks on the latest PR commit.
+Use meaningful incremental Conventional Commits and push completed increments regularly to the feature branch. Every introduced commit must contain `Refs #N` on its own line in the body, using the actual issue number. Preserve authentic AI co-authorship trailers. Open one PR per issue targeting `main`, and include `Closes #N` with the actual issue number. Report actual validation results and monitor the required checks on the latest PR commit.
 
 Use `node scripts/check-commits.mjs origin/main HEAD NUMBER` before pushing, substituting the issue number. CI checks the commits reachable from the PR head and absent from its base. It requires exactly one GitHub closing issue in this repository, an exact `Closes #N` line in the PR body, and the same number in the branch and each commit body. PR description edits rerun the check.
 
@@ -91,7 +93,9 @@ The commit validator tests live in `scripts/check-commits.test.mjs` and run as p
 | Lobby roster, host checks, roles, readiness, and launch | `npm test -- server/src/lobby-roster.test.ts server/src/host-authority.test.ts server/src/role-selection.test.ts server/src/lobby-readiness.test.ts server/src/round-launch.test.ts` |
 | Browser adapter, invites, and shared protocol | `npm test -- client/src/room-connection.test.ts client/src/connection-errors.test.ts client/src/invite-link.test.ts shared/src/multiplayer.test.ts` |
 | Runtime configuration and shutdown with active clients | `npm test -- server/src/runtime-config.test.ts server/src/runtime.test.ts` |
+| Active-round dispatch, simulation, and bot intents | `npm test -- server/src/round-action-dispatcher.test.ts server/src/reactor-simulation.test.ts server/src/bot-decision.test.ts` |
+| Production browser assets and server startup | `npm test -- server/src/production.test.ts` |
 
-`npm run check` includes all tests.
+`npm run check` runs the test suite. CI enables the optional Docker evaluation smoke tests with `EVAL_TEST_IMAGE`. Real model trials are separate. [Evaluation runner and evidence](evals/README.md).
 
 Add regression tests for bug fixes and meaningful automated tests for game rules as they are introduced. For future server-authoritative gameplay, the server must validate actions before applying state changes. Human and bot actions must enter the same validated action pipeline. Cover valid actions and representative rejected actions in tests.

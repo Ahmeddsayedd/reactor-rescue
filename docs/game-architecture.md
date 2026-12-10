@@ -54,6 +54,14 @@ The room marks the seat matching `your-seat` as the local player. The display-na
 
 An accepted launch starts one room-scoped timer. Each scheduled second advances the server by one logical tick, and the client displays `durationTicks - elapsedTicks` from the synchronized snapshot. The server evaluates the outcome after each complete tick. A hard defeat or the evaluation at tick 180 enters the terminal `ended` phase and clears the timer. Room disposal also clears the timer.
 
+### Lobby race coverage
+
+[Lobby race integration tests](../server/src/lobby-races.test.ts) exercise independent SDK clients over the production HTTP and WebSocket listener. Human reservations and a host's bot addition compete for the last slot. Removing a bot during concurrent joins frees only one slot. Competing role claims followed by readiness requests produce one ready specialist. Launch competes with a readiness withdrawal, duplicate requests, and a fresh join. A host transfer is checked while both remaining clients request host-only edits.
+
+The tests compare acknowledged outcomes with the authoritative roster and synchronized client snapshots. They require capacity and role uniqueness, a connected human host, and one timer and round ID after a successful launch. Separate [expiration tests](../server/src/reactor-rescue-room.test.ts) use a controlled clock to cover admission before expiry and concurrent fresh and reserved joins at the deadline.
+
+The checks allow either legal order across connections and use bounded acknowledgement and state waits. They exercise selected races on a single server with local transport. They do not enumerate all network interleavings or test future reconnection holds.
+
 The server initializes a fresh simulation after validating launch. It publishes temperature 40, energy 70, integrity 90, and elapsed tick zero in the launch snapshot. Each round owns its empty action queue, seat cooldowns, acknowledgement history, and cooperation state. A rejected launch leaves the current state intact.
 
 ## Protocol compatibility

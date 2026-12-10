@@ -105,7 +105,7 @@ All seats can use every action. A specialty changes one parameter, so unused spe
 | Technician | Repair restores 14 integrity. |
 | Commander | A coordinated repair request opened by this seat stays open through tick `t + 10`. |
 
-The server records the requesting seat ID. A confirmation must reference that request and come from a different seat before it expires. Reconnect or bot takeover preserves seat identity and cannot satisfy the distinct-seat condition by itself. Both humans and bots can request or confirm. A stable reactor without a completed coordinated repair loses at the deadline.
+The server records the requesting seat ID. A confirmation must reference that request and come from a different seat before it expires. Reconnect or bot takeover preserves seat identity and cannot satisfy the distinct-seat condition by itself. Humans and bots can open requests. The bot policy confirms human requests and leaves bot-opened requests for humans to confirm. A stable reactor without a completed coordinated repair loses at the deadline.
 
 ### Emergency shutdown
 
@@ -113,7 +113,7 @@ All specialties may arm and confirm during an active round. At temperature 80 or
 
 A different eligible seat may confirm the matching request while temperature is at least 80 and at least 12 energy is available. Confirmation atomically spends 12 energy, reduces temperature by 30 within the resource bounds, and preserves integrity. The server clears the pending request and records shutdown usage once per round. Rejected confirmations preserve gameplay state. Retries use round action deduplication.
 
-The room synchronizes the pending request and its deadline, requesting seat, and shutdown usage. The round clock clears pending requests on the first tick past their deadline or at round termination. Fresh rounds reset usage, requests, and cooldowns. Shutdown leaves the round active and the mandatory coordinated repair objective still applies. These initial balance defaults are subject to playtesting in [issue #82](https://github.com/Ahmeddsayedd/reactor-rescue/issues/82).
+The room synchronizes the pending request and its deadline, requesting seat, and shutdown usage. The round clock clears pending requests on the first tick past their deadline or at round termination. Fresh rounds reset usage, requests, and cooldowns. Shutdown leaves the round active and the mandatory coordinated repair objective still applies.
 
 ### Station incidents
 
@@ -127,7 +127,7 @@ Each active round uses the same fixed schedule, independent of room and crew siz
 
 After advancing elapsed time the server resolves the incident for the new tick. Add incident heat to ordinary drift, clamp temperature, and then evaluate critical exposure. Next apply ordinary and incident energy consumption together and clamp the reserve. Finally add direct incident integrity damage to the threshold-based damage from the resulting readings and clamp integrity.
 
-The room publishes the incident kind and expiration tick alongside elapsed ticks and reactor readings. Clients can derive remaining ticks by subtracting elapsed ticks from the expiration tick. The room clears the active incident on termination and initializes incident state for each fresh round. These initial balance defaults are subject to playtesting in [issue #82](https://github.com/Ahmeddsayedd/reactor-rescue/issues/82).
+The room publishes the incident kind and expiration tick alongside elapsed ticks and reactor readings. Clients can derive remaining ticks by subtracting elapsed ticks from the expiration tick. The room clears the active incident on termination and initializes incident state for each fresh round. [Round pressure measurements](round-pressure-playtests.md) record the effects of these windows and their limits.
 
 ## Deterministic step and outcome
 
@@ -197,7 +197,7 @@ The same snapshot, seat ID, and caller-supplied request ID produce the same deci
 
 The room snapshot publishes authoritative temperature, energy, integrity, elapsed and duration ticks, and consecutive critical exposure ticks. Round time remaining is the duration minus elapsed ticks while active, and zero after termination. The active incident and expiration tick provide the incident countdown. Coordinated repair and emergency shutdown each expose their pending request, public requesting seat, and inclusive confirmation deadline. The snapshot also carries cooperation completion, shutdown usage, and the final outcome and reason.
 
-The browser switches to the reactor dashboard when the synchronized phase becomes active. It shows exact readings, the round and incident countdowns, critical heat exposure, the required coordinated repair, and the crew roster. Resource indicators show Warning outside the deadline stability targets and Critical for temperature at 80 or above, empty energy reserves, or zero integrity. All display values update from room snapshots.
+The browser switches to the reactor dashboard when the synchronized phase becomes active. The sticky header shows the round clock and mandatory repair progress, including the requester, deadline and distinct-seat reminder while a request is open. The dashboard also shows exact readings, the incident countdown, critical heat exposure, and the crew roster. Resource indicators show Warning outside the deadline stability targets and Critical for temperature at 80 or above, empty energy reserves, or zero integrity. All display values update from room snapshots.
 
 The reactor diagram uses the synchronized temperature for its heat arc and the same resource thresholds as the labeled meters for its condition. The timer and critical condition labels stay at the top while the player scrolls through controls. The diagram and controls honor reduced-motion preferences.
 

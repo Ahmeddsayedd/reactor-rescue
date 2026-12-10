@@ -24,24 +24,33 @@ function ResourceIndicator({ label, resource, value, condition }: {
   </article>;
 }
 
-function RoundStatus({ room }: { room: RoomSnapshot }) {
-  const { criticalExposureTicks, cooperationComplete, coordinatedRepairRequest } = room;
+function RepairObjective({ room, localSeatId }: { room: RoomSnapshot; localSeatId?: string }) {
+  const { cooperationComplete, coordinatedRepairRequest } = room;
   const requestingSeat = coordinatedRepairRequest && room.crew[coordinatedRepairRequest.requestingSeatId];
+  return <section className="dashboard-objective" aria-label="Mandatory coordinated repair">
+    <p><strong>Required to win: Coordinated repair</strong> · {
+      cooperationComplete ? 'Complete' : coordinatedRepairRequest ? 'Awaiting confirmation' : 'Request needed'
+    }</p>
+    {!cooperationComplete && (coordinatedRepairRequest
+      ? <p>
+          {requestingSeat && <>Requested by {requestingSeat.displayName}. </>}
+          {coordinatedRepairRequest.requestingSeatId === localSeatId
+            ? 'Ask another crew seat to confirm.'
+            : 'Use Assist coordinated repair if you are in a different crew seat.'}
+          {' '}Confirmation open through round tick {coordinatedRepairRequest.lastEligibleTick}.
+        </p>
+      : <p>Request coordinated repair, then have a different crew seat confirm it before time runs out.</p>)}
+  </section>;
+}
 
+function RoundStatus({ room }: { room: RoomSnapshot }) {
+  const { criticalExposureTicks } = room;
   return <section className="dashboard-card dashboard-status" aria-labelledby="round-status-title">
     <h2 id="round-status-title">Round status</h2>
     <dl>
       <div>
         <dt>Critical heat exposure</dt>
         <dd>{criticalExposureTicks} consecutive {criticalExposureTicks === 1 ? 'tick' : 'ticks'}</dd>
-      </div>
-      <div>
-        <dt>Coordinated repair <span className="dashboard-muted">· Required</span></dt>
-        <dd>{cooperationComplete ? 'Complete' : coordinatedRepairRequest ? 'Awaiting confirmation' : 'Pending request'}</dd>
-        {!cooperationComplete && coordinatedRepairRequest && <dd className="dashboard-muted">
-          {requestingSeat && <>Requested by {requestingSeat.displayName}. </>}
-          Confirmation open through round tick {coordinatedRepairRequest.lastEligibleTick}.
-        </dd>}
       </div>
     </dl>
   </section>;
@@ -90,6 +99,7 @@ export function ReactorDashboard({ room, localSeatId, children }: { room: RoomSn
         <span id="round-clock-label">Round time remaining</span>
         <strong>{formatRoundTime(durationTicks - elapsedTicks)}</strong>
       </div>
+      <RepairObjective room={room} localSeatId={localSeatId} />
     </header>
     <section className="dashboard-telemetry" aria-labelledby="reactor-telemetry-title">
       <h2 id="reactor-telemetry-title">Reactor telemetry</h2>

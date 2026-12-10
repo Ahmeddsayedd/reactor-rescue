@@ -1,0 +1,228 @@
+import { CloseCode, matchMaker } from '@colyseus/core';
+import { Client, type Room, type SeatReservation } from '@colyseus/sdk';
+import { WebSocketClient } from '@colyseus/ws-transport';
+import { expect, it, vi } from 'vitest';
+import {
+  ACTION_ACKNOWLEDGEMENT_MESSAGE, ACTION_MESSAGE, IDENTITY_CLAIM_MATCHMAKE_CODE,
+  MULTIPLAYER_PROTOCOL_VERSION, REACTOR_RESCUE_ROOM, ROOM_FULL_MATCHMAKE_CODE,
+  type ActionAcknowledgement, type LobbyIntent,
+} from '../../shared/src/multiplayer.ts';
+import { startMultiplayerHarness, waitForRoomState } from '../test/multiplayer-harness.ts';
+import { DISCONNECTED_SEAT_GRACE_MS, isRecoverableDisconnect, LOBBY_EXPIRATION_MS, ReactorRescueRoom } from './reactor-rescue-room.ts';
+import type { SynchronizedRoomState } from './room-state.ts';
+
+type CrewClient = Room<unknown, SynchronizedRoomState>;
+const compatible = { protocolVersion: MULTIPLAYER_PROTOCOL_VERSION };
+
+function productionRoom(client: CrewClient) {
+  const room = matchMaker.getLocalRoomById(client.roomId);
+  if (!(room instanceof ReactorRescueRoom)) throw new Error('Expected production room');
+  return room;
+}
+
+function drop(room: ReactorRescueRoom, client: CrewClient) {
+  client.reconnection.enabled = false;
+  const socket = room.clients.find(({ sessionId }) => sessionId === client.sessionId);
+  if (!(socket instanceof WebSocketClient)) throw new Error('Expected client WebSocket');
+  socket.ref.terminate();
+  return socket;
+}
+
+async function lobby(client: CrewClient, intent: LobbyIntent) {
+  let reply: ActionAcknowledgement | undefined;
+  const unsubscribe = client.onMessage<ActionAcknowledgement>(ACTION_ACKNOWLEDGEMENT_MESSAGE, (ack) => {
+    if (ack.requestId === 'reservation-test') reply = ack;
+  });
+  try {
+    client.send(ACTION_MESSAGE, { scope: 'lobby', requestId: 'reservation-test', intent });
+    await vi.waitFor(() => expect(reply).toBeDefined());
+    return reply;
+  } finally {
+    unsubscribe();
+  }
+}
+
+it.each([
+  [CloseCode.ABNORMAL_CLOSURE, true], [CloseCode.GOING_AWAY, true],
+  [CloseCode.NO_STATUS_RECEIVED, true], [CloseCode.NORMAL_CLOSURE, true],
+  [CloseCode.CONSENTED, false], [CloseCode.SERVER_SHUTDOWN, false],
+  [CloseCode.WITH_ERROR, false], [CloseCode.FAILED_TO_RECONNECT, false],
+] as const)('classifies close code %i as recoverable %s', (code, recoverable) => {
+  expect(isRecoverableDisconnect(code)).toBe(recoverable);
+});
+
+it('holds identity, role and final capacity slot until expiry without extending on duplicate drop', async () => {
+  const harness = await startMultiplayerHarness({});
+  let now = 0;
+  const clock = vi.spyOn(performance, 'now').mockImplementation(() => now);
+  try {
+    const host = await harness.createRoom<SynchronizedRoomState>(REACTOR_RESCUE_ROOM, { ...compatible, crewSize: 2 });
+    const guest = await harness.joinRoom<SynchronizedRoomState>(host.roomId);
+    const room = productionRoom(host);
+    expect(await lobby(guest, { kind: 'select-role', role: 'engineer' })).toMatchObject({ result: 'accepted' });
+    expect(await lobby(guest, { kind: 'set-ready', ready: true })).toMatchObject({ result: 'accepted' });
+    const [guestSeat, player] = [...room.state.crew].find(([id]) => id !== room.state.hostSeatId)!;
+    const { playerId, displayName, joinOrder } = player;
+    const socket = drop(room, guest);
+    const held = await waitForRoomState(host, (state) => state.crew?.get(guestSeat)?.connected === false);
+    expect(held.crew.get(guestSeat)).toMatchObject({ playerId, displayName, joinOrder, role: 'engineer', ready: false });
+    expect(await lobby(host, { kind: 'select-role', role: 'engineer' })).toMatchObject({ code: 'role-unavailable' });
+    expect(await lobby(host, { kind: 'add-bot' })).toMatchObject({ code: 'room-full' });
+    expect(await lobby(host, { kind: 'select-role', role: 'operator' })).toMatchObject({ result: 'accepted' });
+    expect(await lobby(host, { kind: 'set-ready', ready: true })).toMatchObject({ result: 'accepted' });
+    expect(await lobby(host, { kind: 'launch-round' })).toMatchObject({ code: 'lobby-not-ready' });
+    await expect(harness.joinRoom(host.roomId, { ...compatible, seatId: guestSeat, playerId }))
+      .rejects.toMatchObject({ code: IDENTITY_CLAIM_MATCHMAKE_CODE });
+    await expect(harness.joinRoom(host.roomId)).rejects.toMatchObject({ code: ROOM_FULL_MATCHMAKE_CODE });
+
+    now = DISCONNECTED_SEAT_GRACE_MS - 1;
+    await room.onLeave(socket, CloseCode.ABNORMAL_CLOSURE);
+    await expect(harness.joinRoom(host.roomId)).rejects.toMatchObject({ code: ROOM_FULL_MATCHMAKE_CODE });
+    now++;
+    const replacement = await harness.joinRoom<SynchronizedRoomState>(host.roomId);
+    const roster = await waitForRoomState(replacement, (state) => state.crew?.size === 2 && !state.crew.has(guestSeat));
+    expect([...roster.crew.values()].some((seat) => seat.playerId === playerId)).toBe(false);
+    expect(await lobby(replacement, { kind: 'select-role', role: 'engineer' })).toMatchObject({ result: 'accepted' });
+    expect(room.state.crew.size).toBe(2);
+  } finally {
+    clock.mockRestore();
+    await harness.close();
+  }
+});
+
+it('releases an intentional leave immediately, including when another seat is held', async () => {
+  const harness = await startMultiplayerHarness({});
+  try {
+    const host = await harness.createRoom<SynchronizedRoomState>(REACTOR_RESCUE_ROOM, { ...compatible, crewSize: 3 });
+    const guest = await harness.joinRoom<SynchronizedRoomState>(host.roomId);
+    const departing = await harness.joinRoom<SynchronizedRoomState>(host.roomId);
+    const room = productionRoom(host);
+    drop(room, guest);
+    await waitForRoomState(host, (state) => [...state.crew.values()].some((seat) => !seat.connected));
+    expect(await lobby(host, { kind: 'set-crew-size', crewSize: 2 })).toMatchObject({ code: 'capacity-below-occupancy' });
+    await departing.leave();
+    await waitForRoomState(host, (state) => state.crew?.size === 2);
+    const response = await fetch(`${harness.origin}/matchmake/joinById/${host.roomId}`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(compatible),
+    });
+    expect(response.ok).toBe(true);
+    const reservation: SeatReservation = await response.json();
+    expect(await lobby(host, { kind: 'set-crew-size', crewSize: 2 })).toMatchObject({ code: 'capacity-below-occupancy' });
+    await expect(harness.joinRoom(host.roomId)).rejects.toMatchObject({ code: ROOM_FULL_MATCHMAKE_CODE });
+    const newcomer = await new Client(harness.origin).consumeSeatReservation<SynchronizedRoomState>(reservation);
+    try {
+      await waitForRoomState(newcomer, (state) => state.crew?.size === 3);
+      expect([...room.state.crew.values()].filter((seat) => !seat.connected)).toHaveLength(1);
+    } finally {
+      await newcomer.leave();
+    }
+  } finally {
+    await harness.close();
+  }
+});
+
+it('starts abandoned-lobby expiration only after the last human hold ends', async () => {
+  const harness = await startMultiplayerHarness({});
+  let now = 0;
+  const clock = vi.spyOn(performance, 'now').mockImplementation(() => now);
+  try {
+    const host = await harness.createRoom<SynchronizedRoomState>(REACTOR_RESCUE_ROOM);
+    const room = productionRoom(host);
+    const code = room.state.roomCode;
+    drop(room, host);
+    await vi.waitFor(() => expect(room.state.crew.get(room.state.hostSeatId!)?.connected).toBe(false));
+    // Lookup must reconcile both deadlines even without a patch between them.
+    room.patchRate = null;
+    const lookup = () => fetch(`${harness.origin}/room-code?code=${code}`);
+    now = DISCONNECTED_SEAT_GRACE_MS + LOBBY_EXPIRATION_MS - 1;
+    expect((await lookup()).status).toBe(200);
+    expect(room.state.crew.size).toBe(0);
+    now++;
+    const expired = await lookup();
+    expect(expired.status).toBe(404);
+    await expect(expired.json()).resolves.toEqual({ error: 'expired-room-code' });
+    await vi.waitFor(() => expect(matchMaker.getLocalRoomById(host.roomId)).toBeUndefined());
+    expect(room.clock.running).toBe(false);
+    expect(room.clock.delayed).toHaveLength(0);
+  } finally {
+    clock.mockRestore();
+    await harness.close();
+  }
+});
+
+it('keeps an active-round hold and its deadline when the host replays', async () => {
+  const harness = await startMultiplayerHarness({});
+  let now = 0;
+  const clock = vi.spyOn(performance, 'now').mockImplementation(() => now);
+  try {
+    const host = await harness.createRoom<SynchronizedRoomState>(REACTOR_RESCUE_ROOM, { ...compatible, crewSize: 2 });
+    const guest = await harness.joinRoom<SynchronizedRoomState>(host.roomId);
+    const room = productionRoom(host);
+    vi.spyOn(room.clock, 'tick').mockImplementation(() => {});
+    const scheduler = vi.spyOn(room.clock, 'setInterval');
+    for (const [client, role] of [[host, 'engineer'], [guest, 'operator']] as const) {
+      expect(await lobby(client, { kind: 'select-role', role })).toMatchObject({ result: 'accepted' });
+      expect(await lobby(client, { kind: 'set-ready', ready: true })).toMatchObject({ result: 'accepted' });
+    }
+    expect(await lobby(host, { kind: 'launch-round' })).toMatchObject({ result: 'accepted' });
+    const timer = scheduler.mock.results[0]?.value;
+    const roundId = room.state.roundId;
+    if (!timer || !roundId) throw new Error('Expected an active round');
+    drop(room, guest);
+    await waitForRoomState(host, (state) => [...state.crew.values()].some((seat) => !seat.connected));
+    for (let tick = 0; tick < 180 && timer.active; tick++) timer.tick(1_000);
+    await waitForRoomState(host, (state) => state.phase === 'ended');
+    now = DISCONNECTED_SEAT_GRACE_MS - 1;
+    expect(await lobby(host, { kind: 'replay', roundId })).toMatchObject({ result: 'accepted' });
+    await waitForRoomState(host, (state) => state.phase === 'lobby' && state.crew?.size === 2);
+    await expect(harness.joinRoom(host.roomId)).rejects.toMatchObject({ code: ROOM_FULL_MATCHMAKE_CODE });
+    now++;
+    const replacement = await harness.joinRoom<SynchronizedRoomState>(host.roomId);
+    await waitForRoomState(replacement, (state) => state.crew?.size === 2 && [...state.crew.values()].every((seat) => seat.connected));
+  } finally {
+    clock.mockRestore();
+    await harness.close();
+  }
+});
+
+it.each([true, false])('continues an active round during a hold and cleans up on shutdown (expire first: %s)', async (expireFirst) => {
+  const harness = await startMultiplayerHarness({});
+  let now = 0;
+  const clock = vi.spyOn(performance, 'now').mockImplementation(() => now);
+  try {
+    const host = await harness.createRoom<SynchronizedRoomState>(REACTOR_RESCUE_ROOM, { ...compatible, crewSize: 2 });
+    const room = productionRoom(host);
+    vi.spyOn(room.clock, 'tick').mockImplementation(() => {});
+    const scheduler = vi.spyOn(room.clock, 'setInterval');
+    expect(await lobby(host, { kind: 'select-role', role: 'engineer' })).toMatchObject({ result: 'accepted' });
+    expect(await lobby(host, { kind: 'set-ready', ready: true })).toMatchObject({ result: 'accepted' });
+    expect(await lobby(host, { kind: 'launch-round' })).toMatchObject({ result: 'accepted' });
+    const timer = scheduler.mock.results[0]?.value;
+    if (!timer) throw new Error('Expected a round timer');
+    const seat = room.state.hostSeatId!;
+    const roundId = room.state.roundId;
+    const socket = drop(room, host);
+    await vi.waitFor(() => expect(room.state.crew.get(seat)?.connected).toBe(false));
+    expect(room.isHost(socket)).toBe(false);
+    timer.tick(1_000);
+    expect(room.state).toMatchObject({ roundId, phase: 'active', elapsedTicks: 1 });
+    expect(room.state.crew.get(seat)).toMatchObject({ connected: false, role: 'engineer' });
+    if (expireFirst) {
+      now = DISCONNECTED_SEAT_GRACE_MS;
+      room.onBeforePatch();
+      expect(room.state.crew.has(seat)).toBe(false);
+      expect(room.state.hostSeatId).toBeUndefined();
+    }
+    await harness.stopServer();
+    expect(timer.active).toBe(false);
+    expect(room.clock.running).toBe(false);
+    expect(matchMaker.getLocalRoomById(host.roomId)).toBeUndefined();
+    now = DISCONNECTED_SEAT_GRACE_MS;
+    const disposed = room.state.toJSON();
+    room.onBeforePatch();
+    expect(room.state.toJSON()).toEqual(disposed);
+  } finally {
+    clock.mockRestore();
+    await harness.close();
+  }
+});

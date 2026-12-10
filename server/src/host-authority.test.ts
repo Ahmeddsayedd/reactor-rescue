@@ -7,7 +7,7 @@ import {
   MULTIPLAYER_PROTOCOL_VERSION, REACTOR_RESCUE_ROOM, type ActionAcknowledgement, type LobbyIntent,
 } from '../../shared/src/multiplayer.ts';
 import { startMultiplayerHarness, waitForRoomState } from '../test/multiplayer-harness.ts';
-import { ReactorRescueRoom } from './reactor-rescue-room.ts';
+import { DISCONNECTED_SEAT_GRACE_MS, ReactorRescueRoom } from './reactor-rescue-room.ts';
 import type { SynchronizedRoomState } from './room-state.ts';
 
 type ClientRoom = Room<unknown, SynchronizedRoomState>;
@@ -73,6 +73,8 @@ it('syncs the initial host and successor and rejects the returning previous host
 
 it('skips disconnected and bot seats, clears a vacant host seat, and fills the vacancy on a new join', async () => {
   const harness = await startMultiplayerHarness({});
+  let now = 0;
+  const clock = vi.spyOn(performance, 'now').mockImplementation(() => now);
   try {
     const host = await harness.createRoom<SynchronizedRoomState>(REACTOR_RESCUE_ROOM);
     const unavailable = await harness.joinRoom<SynchronizedRoomState>(host.roomId);
@@ -87,18 +89,23 @@ it('skips disconnected and bot seats, clears a vacant host seat, and fills the v
     const socket = room.clients.find((client) => client.sessionId === host.sessionId);
     if (!(socket instanceof WebSocketClient)) throw new Error('Expected the host WebSocket');
     socket.ref.terminate();
+    await waitForRoomState(eligible, (state) =>
+      state.hostSeatId === oldHost && state.crew?.get(oldHost!)?.connected === false);
+    expect(await setCapacity(eligible, 3)).toMatchObject({ result: 'rejected', code: 'host-required' });
+    now = DISCONNECTED_SEAT_GRACE_MS;
     await Promise.all([unavailable, eligible].map((client) => waitForRoomState(client, (state) =>
       state.crew?.size === 3 && state.hostSeatId === eligibleSeat)));
     expect(await setCapacity(eligible, 3)).toMatchObject({ result: 'accepted' });
 
     await eligible.leave();
     await waitForRoomState(unavailable, (state) => state.crew?.size === 2 && state.hostSeatId === undefined);
-    expect(await setCapacity(unavailable, 2)).toMatchObject({ result: 'rejected', code: 'host-required' });
+    expect(await setCapacity(unavailable, 2)).toMatchObject({ result: 'rejected', code: 'seat-not-eligible' });
     const newcomer = await harness.joinRoom<SynchronizedRoomState>(host.roomId);
     const newState = await waitForRoomState(newcomer, (state) => state.crew?.size === 3 && state.hostSeatId !== undefined);
     expect(newState.crew.get(newState.hostSeatId!)?.joinOrder).toBe(5);
     expect(await setCapacity(newcomer, 4)).toMatchObject({ result: 'accepted' });
   } finally {
+    clock.mockRestore();
     await harness.close();
   }
 });

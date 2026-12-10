@@ -1106,7 +1106,10 @@ it('isolates scores, requests, and telemetry across a victory, defeat, and anoth
   const harness = await startMultiplayerHarness({}, () => now);
   try {
     const engineer = await harness.createRoom<SynchronizedRoomState>(REACTOR_RESCUE_ROOM, twoSeats);
-    const operator = await harness.joinRoom<SynchronizedRoomState>(engineer.roomId);
+    const invite = (await waitForRoomState(engineer, (state) => state.roomCode !== undefined)).roomCode;
+    const invitedRoomId = await harness.resolveRoomCode(invite);
+    expect(invitedRoomId).toBe(engineer.roomId);
+    const operator = await harness.joinRoom<SynchronizedRoomState>(invitedRoomId);
     const other = await harness.createRoom<SynchronizedRoomState>(REACTOR_RESCUE_ROOM, twoSeats);
     const { room, scheduled } = controlRoomClock(engineer);
     const independent = controlRoomClock(other);
@@ -1146,6 +1149,7 @@ it('isolates scores, requests, and telemetry across a victory, defeat, and anoth
       await synchronized();
       expect(room.state).toMatchObject({ phase: 'lobby', elapsedTicks: 0, roundId: undefined, lobbyReady: false });
       expect(room.state.reactorEvents).toHaveLength(0);
+      expect(await harness.resolveRoomCode(invite)).toBe(invitedRoomId);
     }
 
     await ready(other, 'commander');
@@ -1154,6 +1158,8 @@ it('isolates scores, requests, and telemetry across a victory, defeat, and anoth
     if (!otherTimer) throw new Error('Expected the independent round timer');
     otherTimer.tick(1_000);
     const otherBefore = (await waitForRoomState(other, (state) => state.elapsedTicks === 1)).toJSON();
+    expect(otherBefore.roomCode).not.toBe(invite);
+    expect(await harness.resolveRoomCode(otherBefore.roomCode)).toBe(other.roomId);
 
     const first = await launchNextRound();
     const identity = { roomCode: room.state.roomCode, hostSeatId: room.state.hostSeatId, crewSize: room.state.crewSize };
@@ -1239,6 +1245,7 @@ it('isolates scores, requests, and telemetry across a victory, defeat, and anoth
     expect(firstSummary.toJSON()).toEqual(captured);
     for (const summary of clientSummaries) expect(summary?.toJSON()).toEqual(captured);
     expect(independent.room.state.toJSON()).toEqual(otherBefore);
+    expect(other.state.toJSON()).toEqual(otherBefore);
 
     const secondFinal = room.state.toJSON();
     expect(await sendActions(engineer, {
@@ -1256,6 +1263,8 @@ it('isolates scores, requests, and telemetry across a victory, defeat, and anoth
     otherTimer.tick(1_000);
     expect(independent.room.state).toMatchObject({ elapsedTicks: 2, roundId: otherBefore.roundId, cooperationComplete: false });
     expect(independent.room.state.coordinatedRepairRequest?.id).toBe(`${otherBefore.roundId}:2`);
+    await waitForRoomState(other, (state) =>
+      state.elapsedTicks === 2 && state.coordinatedRepairRequest?.id === `${otherBefore.roundId}:2`);
     expect(room.state).toMatchObject({ elapsedTicks: 0, energy: 70, coordinatedRepairRequest: undefined });
   } finally {
     await harness.close();

@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { CloseCode, matchMaker, Room, ServerError, type Client, type Delayed } from '@colyseus/core';
 import {
-  ACTION_ACKNOWLEDGEMENT_MESSAGE, ACTION_MESSAGE, ADMISSION_UNAVAILABLE_MATCHMAKE_CODE,
+  ACTION_ACKNOWLEDGEMENT_MESSAGE, ACTION_GENERATION_MESSAGE, ACTION_MESSAGE, ADMISSION_UNAVAILABLE_MATCHMAKE_CODE,
   DEFAULT_CREW_SIZE, DISCONNECTED_SEAT_GRACE_MS, IDENTITY_CLAIM_MATCHMAKE_CODE, INVALID_CAPACITY_MATCHMAKE_CODE, ROOM_FULL_MATCHMAKE_CODE,
   MULTIPLAYER_PROTOCOL_VERSION, PLAYER_ROLES, PROTOCOL_INCOMPATIBLE_MATCHMAKE_CODE, YOUR_SEAT_MESSAGE,
   type ActionAcknowledgement, type ActionRejectionCode, type BotSeatOrigin, type PlayerRole, type RoundOutcome,
@@ -38,6 +38,7 @@ function isCrewSize(value: unknown) {
 export class ReactorRescueRoom extends Room<{ state: SynchronizedRoomState }> {
   readonly #roomCodes: RoomCodes;
   readonly #seatsBySession = new Map<string, string>();
+  readonly #actionGenerations = new Map<Client, string>();
   readonly #disconnectedSeats = new Map<string, {
     deadline: number;
     reservation: ReturnType<ReactorRescueRoom['allowReconnection']>;
@@ -123,9 +124,16 @@ export class ReactorRescueRoom extends Room<{ state: SynchronizedRoomState }> {
   }
 
   #connectedHumanSeatId(client: Client) {
+    if (!this.#actionGenerations.has(client)) return;
     const seatId = this.#seatsBySession.get(client.sessionId);
     const seat = seatId && this.state.crew.get(seatId);
     return seat && seat.connected && !seat.isBot ? seatId : undefined;
+  }
+
+  #bindActionGeneration(client: Client) {
+    const generation = randomUUID();
+    this.#actionGenerations.set(client, generation);
+    client.send(ACTION_GENERATION_MESSAGE, generation);
   }
 
   #selectHost() {
@@ -159,6 +167,7 @@ export class ReactorRescueRoom extends Room<{ state: SynchronizedRoomState }> {
     this.#seatsBySession.set(client.sessionId, seatId);
     this.#lobbyDeadline = undefined;
     this.state.crew.set(seatId, player);
+    this.#bindActionGeneration(client);
     this.state.lobbyReady = false;
     if (this.state.hostSeatId === undefined) this.#selectHost();
     if (isRecord(options) && options.includeSeatId === true) client.send(YOUR_SEAT_MESSAGE, seatId);
@@ -168,6 +177,7 @@ export class ReactorRescueRoom extends Room<{ state: SynchronizedRoomState }> {
     const { sessionId } = client;
     const seatId = this.#connectedHumanSeatId(client);
     if (!seatId) return;
+    this.#actionGenerations.delete(client);
     if (!isRecoverableDisconnect(code)) {
       this.#releaseHumanSeat(sessionId, seatId, performance.now());
       return;
@@ -214,6 +224,7 @@ export class ReactorRescueRoom extends Room<{ state: SynchronizedRoomState }> {
     this.#disconnectedSeats.delete(client.sessionId);
     client.reconnectionToken = randomUUID();
     seat.connected = true;
+    this.#bindActionGeneration(client);
     if (this.state.hostSeatId === undefined) this.#selectHost();
     this.autoDispose = this.state.phase !== 'lobby' && this.#disconnectedSeats.size === 0;
     client.send(YOUR_SEAT_MESSAGE, seatId);
@@ -264,7 +275,10 @@ export class ReactorRescueRoom extends Room<{ state: SynchronizedRoomState }> {
       // Without a usable request or round ID there is no safe reply correlation.
       if (!isActionId(roundId)) return;
       const seatId = this.clients.includes(client) ? this.#connectedHumanSeatId(client) : undefined;
-      const rejection = this.#dispatchRoundAction(seatId ? { kind: 'human', seatId } : undefined, message);
+      const actionGeneration = this.#actionGenerations.get(client);
+      const rejection = this.#dispatchRoundAction(
+        seatId && actionGeneration ? { kind: 'human', seatId, actionGeneration } : undefined, message,
+      );
       const reply: ActionAcknowledgement = rejection
         ? { scope, requestId, roundId, result: 'rejected', code: rejection }
         : { scope, requestId, roundId, result: 'accepted' };
@@ -600,6 +614,7 @@ export class ReactorRescueRoom extends Room<{ state: SynchronizedRoomState }> {
     this.#roundCrew = [];
     this.#roundSummary = undefined;
     this.#seatsBySession.clear();
+    this.#actionGenerations.clear();
     this.#disconnectedSeats.clear();
     this.#lobbyDeadline = undefined;
     this.#releaseRoomCode();

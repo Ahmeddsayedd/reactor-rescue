@@ -222,6 +222,11 @@ it.each(['transport drop', 'reload'])('resumes after %s with current round state
   const seatId = active.hostSeatId!;
   const playerId = active.crew.get(seatId)?.playerId;
   const action = { scope: 'round', roundId: active.roundId!, requestId: 'cool-once', intent: { kind: 'cool' } } as const;
+  await vi.waitFor(() => expect(snapshot()).toMatchObject({
+    actionGeneration: expect.any(String), state: { phase: 'active', roundId: action.roundId },
+  }));
+  const originalGeneration = snapshot().actionGeneration;
+  expect(connection.sendAction({ ...action, roundId: 'previous-round' })).toBe(false);
   await send(action);
   await send({ ...action, requestId: 'cooperate', intent: { kind: 'request-coordinated-repair' } });
   const timer = scheduler.mock.results[0]?.value;
@@ -269,6 +274,8 @@ it.each(['transport drop', 'reload'])('resumes after %s with current round state
   expect(snapshot().state).toMatchObject(serverSnapshot);
   const rotated = tab.saved.read()?.[3];
   expect(typeof rotated === 'string' && rotated !== originalCredential).toBe(true);
+  expect(snapshot().actionGeneration).not.toBe(originalGeneration);
+  expect(snapshot().lastActionAcknowledgement).toBeUndefined();
   expect(serverSnapshot.crew[seatId]?.actionEligibleTicks.cool).toBeGreaterThan(0);
   await send(action);
   expect(room.state.toJSON()).toEqual(serverSnapshot);
@@ -282,6 +289,7 @@ it.each(['transport drop', 'reload'])('resumes after %s with current round state
     timer.tick(1_000);
     await vi.waitFor(() => expect(snapshot().state?.elapsedTicks).toBe(2));
   }
+  await send({ ...action, requestId: 'fresh-after-recovery', intent: { kind: 'route-power' } });
   await connection.leave();
   expect(tab.entries.size).toBe(0);
   expect(await createRoomConnection(harness.origin, tab.getStorage).restore()).toBe(false);

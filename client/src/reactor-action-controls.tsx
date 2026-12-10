@@ -91,6 +91,7 @@ export function ReactorActionControls({ snapshot, connection }: {
 
   function submit(intent: RoundIntent) {
     const latest = connection.getSnapshot();
+    if (latest.status !== 'connected' || latest.actionGeneration !== snapshot.actionGeneration) return;
     if (current.current && submissionStatus(latest, current.current)?.pending) return;
     // The server retains this seat's request history across a page reload.
     const requestId = `player-action-${crypto.getRandomValues(new Uint32Array(4)).join('-')}`;

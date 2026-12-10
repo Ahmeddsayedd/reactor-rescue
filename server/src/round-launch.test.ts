@@ -3,11 +3,11 @@ import { Client, type Room, type SeatReservation } from '@colyseus/sdk';
 import { expect, it, vi } from 'vitest';
 import { createRoomConnection } from '../../client/src/room-connection.ts';
 import {
-  ACTION_ACKNOWLEDGEMENT_MESSAGE, ACTION_MESSAGE, ADMISSION_UNAVAILABLE_MATCHMAKE_CODE,
+  ACTION_ACKNOWLEDGEMENT_MESSAGE, ADMISSION_UNAVAILABLE_MATCHMAKE_CODE,
   IDENTITY_CLAIM_MATCHMAKE_CODE, MULTIPLAYER_PROTOCOL_VERSION, REACTOR_RESCUE_ROOM, ROOM_FULL_MATCHMAKE_CODE,
   type ActionAcknowledgement, type RoundIntent,
 } from '../../shared/src/multiplayer.ts';
-import { startMultiplayerHarness, waitForRoomState } from '../test/multiplayer-harness.ts';
+import { sendGameplayAction, startMultiplayerHarness, waitForRoomState } from '../test/multiplayer-harness.ts';
 import { reactorScenario, type ReactorScenarioOptions, type ReactorScenarioStep } from '../test/reactor-scenario.ts';
 import * as botPolicy from './bot-decision.ts';
 import { ReactorRescueRoom } from './reactor-rescue-room.ts';
@@ -24,7 +24,7 @@ async function sendActions(client: ClientRoom, ...actions: TestAction[]) {
   const replies: ActionAcknowledgement[] = [];
   const unsubscribe = client.onMessage<ActionAcknowledgement>(ACTION_ACKNOWLEDGEMENT_MESSAGE, (ack) => replies.push(ack));
   try {
-    for (const action of actions) client.send(ACTION_MESSAGE, { scope: 'lobby', ...action });
+    for (const action of actions) sendGameplayAction(client, { scope: 'lobby', ...action });
     await vi.waitFor(() => expect(replies).toHaveLength(actions.length));
     return replies;
   } finally {
@@ -280,8 +280,9 @@ it('replays a defeat in the same room and rejects previous-round actions and tim
     staleCallback();
     expect(room.state.elapsedTicks).toBe(0);
     expect(nextTimer.active).toBe(true);
+    const beforeDelayedAction = room.state.toJSON();
     expect(await sendActions(host, action)).toEqual([expect.objectContaining({ code: 'wrong-round' })]);
-    expect(room.state.energy).toBe(70);
+    expect(room.state.toJSON()).toEqual(beforeDelayedAction);
     expect(await sendActions(host, { ...action, roundId: nextRoundId }))
       .toEqual([expect.objectContaining({ result: 'accepted' })]);
     nextTimer.tick(1_000);
@@ -369,20 +370,20 @@ it('validates, deduplicates, and synchronizes cooling across SDK clients', async
     host.onMessage<ActionAcknowledgement>(ACTION_ACKNOWLEDGEMENT_MESSAGE, (ack) => {
       if (ack.scope === 'round') replies.push(ack);
     });
-    host.send(ACTION_MESSAGE, request);
+    sendGameplayAction(host, request);
     await vi.waitFor(() => expect(replies[0]).toMatchObject({ result: 'rejected', code: 'wrong-phase' }));
     await ready(host, 'engineer');
     await ready(guest, 'operator');
     await sendActions(host, launch);
     const roundId = room.state.roundId;
     expect(roundId).toBeDefined();
-    host.send(ACTION_MESSAGE, request);
-    host.send(ACTION_MESSAGE, { ...request, roundId, actorId: room.state.hostSeatId });
-    host.send(ACTION_MESSAGE, { ...request, roundId, intent: { kind: 'cool', amount: 100 } });
-    host.send(ACTION_MESSAGE, { ...request, roundId });
-    host.send(ACTION_MESSAGE, { ...request, roundId });
-    host.send(ACTION_MESSAGE, { ...request, roundId, requestId: 'again' });
-    host.send(ACTION_MESSAGE, { ...request, roundId, intent: { kind: 'repair' } });
+    sendGameplayAction(host, request);
+    sendGameplayAction(host, { ...request, roundId, actorId: room.state.hostSeatId });
+    sendGameplayAction(host, { ...request, roundId, intent: { kind: 'cool', amount: 100 } });
+    sendGameplayAction(host, { ...request, roundId });
+    sendGameplayAction(host, { ...request, roundId });
+    sendGameplayAction(host, { ...request, roundId, requestId: 'again' });
+    sendGameplayAction(host, { ...request, roundId, intent: { kind: 'repair' } });
     guest.onMessage<ActionAcknowledgement>(ACTION_ACKNOWLEDGEMENT_MESSAGE, (ack) => guestReplies.push(ack));
     await vi.waitFor(() => expect(replies).toHaveLength(8));
     expect(guestReplies).toEqual([]);
@@ -409,7 +410,7 @@ it('validates, deduplicates, and synchronizes cooling across SDK clients', async
     }
 
     await expectReadings(28, 64);
-    guest.send(ACTION_MESSAGE, { ...request, roundId });
+    sendGameplayAction(guest, { ...request, roundId });
     await vi.waitFor(() => expect(guestReplies).toEqual([replies[4]]));
     expect(replies).toHaveLength(8);
     await expectReadings(18, 58);
@@ -417,13 +418,13 @@ it('validates, deduplicates, and synchronizes cooling across SDK clients', async
     const timer = scheduled.mock.results[0]?.value;
     if (!timer) throw new Error('Expected the round timer');
     for (let tick = 0; tick < 4; tick++) timer.tick(1_000);
-    host.send(ACTION_MESSAGE, { ...request, roundId });
+    sendGameplayAction(host, { ...request, roundId });
     await vi.waitFor(() => expect(replies[8]).toEqual(replies[4]));
     await expectReadings(22, 54, 4);
 
     for (let tick = 4; tick < 53; tick++) timer.tick(1_000);
     const before = room.state.toJSON();
-    host.send(ACTION_MESSAGE, { ...request, roundId, requestId: 'low-energy' });
+    sendGameplayAction(host, { ...request, roundId, requestId: 'low-energy' });
     await vi.waitFor(() => expect(replies[9]).toMatchObject({ result: 'rejected', code: 'insufficient-energy' }));
     expect(room.state.toJSON()).toEqual(before);
     await expectReadings(81, 5, 53, 86);

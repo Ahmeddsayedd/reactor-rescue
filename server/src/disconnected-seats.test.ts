@@ -1,13 +1,14 @@
-import { CloseCode, matchMaker } from '@colyseus/core';
+import { CloseCode, getMessageBytes, matchMaker } from '@colyseus/core';
 import { Client, Protocol, type Room, type SeatReservation } from '@colyseus/sdk';
 import { WebSocketClient } from '@colyseus/ws-transport';
 import { expect, it, vi } from 'vitest';
+import { recoverRoom } from '../../client/src/recovery-transport.ts';
 import {
-  ACTION_ACKNOWLEDGEMENT_MESSAGE, ACTION_MESSAGE, IDENTITY_CLAIM_MATCHMAKE_CODE,
+  ACTION_ACKNOWLEDGEMENT_MESSAGE, ACTION_GENERATION_MESSAGE, ACTION_MESSAGE, IDENTITY_CLAIM_MATCHMAKE_CODE,
   MULTIPLAYER_PROTOCOL_VERSION, REACTOR_RESCUE_ROOM, RECONNECT_SUBPROTOCOL, ROOM_FULL_MATCHMAKE_CODE,
-  type ActionAcknowledgement, type ActionRequest, type LobbyIntent,
+  type ActionAcknowledgement, type ActionRequest, type HumanActionRequest, type LobbyIntent,
 } from '../../shared/src/multiplayer.ts';
-import { startMultiplayerHarness, waitForRoomState } from '../test/multiplayer-harness.ts';
+import { sendGameplayAction, startMultiplayerHarness, waitForRoomState } from '../test/multiplayer-harness.ts';
 import { DISCONNECTED_SEAT_GRACE_MS, isRecoverableDisconnect, LOBBY_EXPIRATION_MS, ReactorRescueRoom } from './reactor-rescue-room.ts';
 import type { SynchronizedRoomState } from './room-state.ts';
 
@@ -28,13 +29,13 @@ function drop(room: ReactorRescueRoom, client: CrewClient) {
   return socket;
 }
 
-async function sendAction(client: CrewClient, action: ActionRequest) {
+async function sendAction(client: CrewClient, action: ActionRequest | HumanActionRequest) {
   let reply: ActionAcknowledgement | undefined;
   const unsubscribe = client.onMessage<ActionAcknowledgement>(ACTION_ACKNOWLEDGEMENT_MESSAGE, (ack) => {
     if (ack.requestId === action.requestId) reply = ack;
   });
   try {
-    client.send(ACTION_MESSAGE, action);
+    sendGameplayAction(client, action);
     await vi.waitFor(() => expect(reply).toBeDefined());
     return reply;
   } finally {
@@ -186,6 +187,74 @@ function attemptReconnect(url: URL, credential: string) {
   return { socket, joined };
 }
 
+it('rejects obsolete connections and buffered round actions after restoring the same human seat', async () => {
+  const harness = await startMultiplayerHarness({});
+  let restored: CrewClient | undefined;
+  try {
+    const host = await harness.createRoom<SynchronizedRoomState>(REACTOR_RESCUE_ROOM, { ...compatible, crewSize: 2 });
+    let oldGeneration: string | undefined;
+    host.onMessage<string>(ACTION_GENERATION_MESSAGE, (generation) => { oldGeneration = generation; });
+    const guest = await harness.joinRoom<SynchronizedRoomState>(host.roomId);
+    const { room, roundId, hostSeatId } = await launchTwoHumans(host, guest);
+    if (!oldGeneration) throw new Error('Expected the original action generation');
+    const original = room.clients.get(host.sessionId);
+    if (!(original instanceof WebSocketClient)) throw new Error('Expected the original WebSocket client');
+    const deliverOldFrame = original.ref.listeners('message').at(-1);
+    if (!deliverOldFrame) throw new Error('Expected the original frame handler');
+    const round = { scope: 'round', roundId } as const;
+    const cooling = { ...round, requestId: 'cool-once', intent: { kind: 'cool' } } as const;
+    expect(await sendAction(host, cooling)).toMatchObject({ result: 'accepted' });
+    expect(await sendAction(guest, { ...round, requestId: 'open', intent: { kind: 'request-coordinated-repair' } }))
+      .toMatchObject({ result: 'accepted' });
+    const confirmation = {
+      ...round, requestId: 'confirm-once', intent: {
+        kind: 'confirm-coordinated-repair', cooperationRequestId: room.state.coordinatedRepairRequest!.id,
+      },
+    } as const;
+
+    const processId = new URL(host.connection.url!).pathname.split('/').at(-2)!;
+    const credential = host.reconnectionToken.split(':')[1]!;
+    drop(room, host);
+    await waitForRoomState(guest, (state) => state.crew.get(hostSeatId)?.connected === false);
+    restored = await recoverRoom(new Client(harness.origin),
+      [processId, host.roomId, host.sessionId, credential], new AbortController().signal);
+    let actionGeneration: string | undefined;
+    restored.onMessage<string>(ACTION_GENERATION_MESSAGE, (generation) => { actionGeneration = generation; });
+    await vi.waitFor(() => expect(actionGeneration).toEqual(expect.any(String)));
+    if (!actionGeneration) throw new Error('Expected the restored action generation');
+    expect(actionGeneration).not.toBe(oldGeneration);
+    const before = room.state.toJSON();
+
+    // Colyseus may keep the old client object with a reference to the new socket.
+    // Deliver a delayed callback with the current generation to exercise the exact connection check.
+    const obsoleteReply = vi.spyOn(original, 'send').mockImplementation(() => {});
+    try {
+      deliverOldFrame(getMessageBytes.raw(Protocol.ROOM_DATA, ACTION_MESSAGE, { ...confirmation, actionGeneration }));
+      expect(obsoleteReply).toHaveBeenCalledWith(ACTION_ACKNOWLEDGEMENT_MESSAGE,
+        expect.objectContaining({ result: 'rejected', code: 'seat-not-eligible' }));
+    } finally {
+      obsoleteReply.mockRestore();
+    }
+    room.onLeave(original, CloseCode.CONSENTED);
+    for (const action of [cooling, confirmation]) {
+      expect(await sendAction(restored, { ...action, actionGeneration: oldGeneration }))
+        .toMatchObject({ result: 'rejected', code: 'seat-not-eligible', roundId, requestId: action.requestId });
+    }
+    expect(room.state.toJSON()).toEqual(before);
+    expect(await sendAction(restored, { ...cooling, actionGeneration })).toMatchObject({ result: 'accepted' });
+    expect(room.state.toJSON()).toEqual(before);
+    expect(await sendAction(restored, { ...confirmation, actionGeneration })).toMatchObject({ result: 'accepted' });
+    const completed = room.state.toJSON();
+    expect(completed.cooperationComplete).toBe(true);
+    expect(completed.energy).toBeLessThan(before.energy);
+    expect(await sendAction(restored, { ...confirmation, actionGeneration })).toMatchObject({ result: 'accepted' });
+    expect(room.state.toJSON()).toEqual(completed);
+  } finally {
+    await restored?.leave();
+    await harness.close();
+  }
+});
+
 it('takes over an intentional vacancy in place and keeps the seat bound to its round rules', async () => {
   const harness = await startMultiplayerHarness({});
   try {
@@ -259,6 +328,8 @@ it.each(['before', 'at', 'crossing'] as const)('resolves an active host reconnec
   const clock = vi.spyOn(performance, 'now').mockImplementation(() => now);
   try {
     const host = await harness.createRoom<SynchronizedRoomState>(REACTOR_RESCUE_ROOM, { ...compatible, crewSize: 2 });
+    let actionGeneration: string | undefined;
+    host.onMessage<string>(ACTION_GENERATION_MESSAGE, (generation) => { actionGeneration = generation; });
     const guest = await harness.joinRoom<SynchronizedRoomState>(host.roomId);
     const { room, timer, roundId, hostSeatId, guestSeatId } = await launchTwoHumans(host, guest);
     const playerId = room.state.crew.get(hostSeatId)?.playerId;
@@ -299,6 +370,13 @@ it.each(['before', 'at', 'crossing'] as const)('resolves an active host reconnec
       } else {
         expect(state.crew.get(hostSeatId)?.playerId).not.toBe(playerId);
         expect(room.clients).toHaveLength(1);
+        const afterTakeover = room.state.toJSON();
+        if (!actionGeneration) throw new Error('Expected the expired host action generation');
+        expect(await sendAction(guest, {
+          scope: 'round', roundId, requestId: 'former-host', actionGeneration,
+          intent: { kind: 'request-coordinated-repair' },
+        })).toMatchObject({ result: 'rejected', code: 'seat-not-eligible' });
+        expect(room.state.toJSON()).toEqual(afterTakeover);
         await guest.leave();
         await vi.waitFor(() => expect(matchMaker.getLocalRoomById(host.roomId)).toBeUndefined());
         expect(timer.active).toBe(false);

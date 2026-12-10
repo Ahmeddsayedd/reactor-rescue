@@ -2,10 +2,10 @@ import { matchMaker } from '@colyseus/core';
 import type { Room } from '@colyseus/sdk';
 import { expect, it, vi } from 'vitest';
 import {
-  ACTION_ACKNOWLEDGEMENT_MESSAGE, ACTION_MESSAGE, MULTIPLAYER_PROTOCOL_VERSION, PLAYER_ROLES,
+  ACTION_ACKNOWLEDGEMENT_MESSAGE, MULTIPLAYER_PROTOCOL_VERSION, PLAYER_ROLES,
   REACTOR_RESCUE_ROOM, type ActionAcknowledgement, type ActionRequest, type RoundIntent,
 } from '../../shared/src/multiplayer.ts';
-import { startMultiplayerHarness, waitForRoomState } from '../test/multiplayer-harness.ts';
+import { sendGameplayAction, startMultiplayerHarness, waitForRoomState } from '../test/multiplayer-harness.ts';
 import { ReactorRescueRoom } from './reactor-rescue-room.ts';
 import * as dispatcher from './round-action-dispatcher.ts';
 import type { SynchronizedRoomState } from './room-state.ts';
@@ -21,7 +21,7 @@ async function send(client: CrewClient, action: { scope: 'lobby'; intent: Extrac
     if (ack.requestId === requestId) result = ack;
   });
   try {
-    client.send(ACTION_MESSAGE, { ...action, requestId });
+    sendGameplayAction(client, { ...action, requestId });
     await vi.waitFor(() => expect(result).toMatchObject({ result: 'accepted' }), { interval: 1 });
   } finally {
     unsubscribe();

@@ -804,21 +804,15 @@ it('launches one round across two clients despite duplicate and back-to-back req
 it('ends an unattended human crew at meltdown and clears pending requests and the timer', async () => {
   const harness = await startMultiplayerHarness({});
   try {
-    const host = await harness.createRoom<SynchronizedRoomState>(REACTOR_RESCUE_ROOM, {
-      ...twoSeats, crewSize: 3,
-    });
+    const host = await harness.createRoom<SynchronizedRoomState>(REACTOR_RESCUE_ROOM, twoSeats);
     const guest = await harness.joinRoom<SynchronizedRoomState>(host.roomId);
-    const departing = await harness.joinRoom<SynchronizedRoomState>(host.roomId);
     const hostClock = controlRoomClock(host);
     await ready(host, 'technician');
     await ready(guest, 'commander');
-    await ready(departing, 'operator');
     await sendActions(host, launch);
     const crew = [...hostClock.room.state.crew.entries()].map(([seatId, seat]) => ({
       seatId, playerId: seat.playerId, displayName: seat.displayName, role: seat.role, isBot: seat.isBot,
     }));
-    await departing.leave();
-    await vi.waitFor(() => expect(hostClock.room.state.crew.size).toBe(2));
     const timer = hostClock.scheduled.mock.results[0]?.value;
     if (!timer) throw new Error('Expected the host round timer');
     const clear = vi.spyOn(timer, 'clear');

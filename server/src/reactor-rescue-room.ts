@@ -220,11 +220,28 @@ export class ReactorRescueRoom extends Room<{ state: SynchronizedRoomState }> {
   }
 
   #releaseHumanSeat(sessionId: string, seatId: string, departedAt: number) {
-    this.#seatsBySession.delete(sessionId);
-    this.state.crew.delete(seatId);
+    if (!this.#seatsBySession.delete(sessionId)) return;
+    const seat = this.state.crew.get(seatId);
+    const humansRemain = this.#seatsBySession.size > 0;
+    if (this.state.phase === 'active' && humansRemain && seat && isPlayerRole(seat.role)) {
+      // Keep the seat key and its cooldowns and cooperation references. Only
+      // the controller changes, after its private session mapping is revoked.
+      seat.connected = false;
+      seat.isBot = true;
+      seat.botOrigin = 'takeover';
+      seat.playerId = randomUUID();
+      seat.displayName = `Bot ${seat.joinOrder}`;
+    } else {
+      this.state.crew.delete(seatId);
+    }
     if (this.state.hostSeatId === seatId) this.#selectHost();
-    if (this.state.phase === 'lobby' && this.#seatsBySession.size === 0 && this.#code) {
+    if (humansRemain || !this.#code) return;
+    if (this.state.phase === 'lobby') {
       this.#lobbyDeadline = departedAt + LOBBY_EXPIRATION_MS;
+    } else {
+      this.#stopRoundTimer();
+      this.#releaseRoomCode();
+      void this.disconnect();
     }
   }
 
@@ -452,7 +469,7 @@ export class ReactorRescueRoom extends Room<{ state: SynchronizedRoomState }> {
     this.#simulation = undefined;
     this.#roundCrew = [];
     for (const [seatId, seat] of this.state.crew) {
-      if (seat.botOrigin === 'launch-fill') this.state.crew.delete(seatId);
+      if (seat.isBot && seat.botOrigin !== 'lobby') this.state.crew.delete(seatId);
       else if (!seat.isBot) seat.ready = false;
     }
     this.state.roundId = undefined;
@@ -481,6 +498,7 @@ export class ReactorRescueRoom extends Room<{ state: SynchronizedRoomState }> {
 
   #advanceRound(roundId: string) {
     if (roundId !== this.state.roundId) return;
+    this.expireDisconnectedSeats();
     const simulation = this.#simulation;
     if (!simulation || !this.#roundTimer || this.state.phase !== 'active') {
       this.#stopRoundTimer();

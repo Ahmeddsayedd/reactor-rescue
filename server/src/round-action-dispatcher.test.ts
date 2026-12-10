@@ -102,3 +102,23 @@ it('bounds history without evicting results that could be retried', () => {
   expect(cool).toHaveBeenCalledTimes(256);
   expect(history.get(human.seatId)?.size).toBe(256);
 });
+
+it('allows a takeover bot to act on the same seat without inheriting the human request history', () => {
+  const state = activeRoom();
+  const history: RoundActionHistory = new Map();
+  const cool = vi.fn();
+  const handlers = { cool };
+  for (let index = 0; index < 256; index++) {
+    expect(dispatchRoundAction(state, human, { ...request, requestId: String(index) }, history, handlers)).toBeUndefined();
+  }
+  const seat = state.crew.get(human.seatId)!;
+  seat.connected = false;
+  seat.isBot = true;
+  const takeover = { kind: 'bot', seatId: human.seatId } as const;
+  const reusedId = { ...request, requestId: '0' };
+  expect(dispatchRoundAction(state, human, reusedId, history, handlers)).toBe('seat-not-eligible');
+  expect(dispatchRoundAction(state, takeover, reusedId, history, handlers)).toBeUndefined();
+  expect(dispatchRoundAction(state, takeover, reusedId, history, handlers)).toBeUndefined();
+  expect(dispatchRoundAction(state, takeover, request, history, handlers)).toBeUndefined();
+  expect(cool).toHaveBeenCalledTimes(258);
+});

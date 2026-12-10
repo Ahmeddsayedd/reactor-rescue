@@ -55,7 +55,10 @@ export function dispatchRoundAction(
   if (!seat || (source.kind === 'human' ? !seat.connected || seat.isBot : !seat.isBot)) return 'seat-not-eligible';
   if (!isPlayerRole(seat.role)) return 'role-required';
   const fingerprint = JSON.stringify(parsedIntent);
-  const records = history.get(source.seatId) ?? new Map<string, ActionRecord>();
+  // Seat IDs are server-generated UUIDs. Separate controller histories so a
+  // departed human cannot consume or preempt the takeover bot's request IDs.
+  const historyKey = source.kind === 'bot' ? `bot:${source.seatId}` : source.seatId;
+  const records = history.get(historyKey) ?? new Map<string, ActionRecord>();
   const previous = records.get(requestId);
   if (previous) return previous.fingerprint === fingerprint ? previous.rejection : 'request-id-conflict';
   // Keep old IDs until the round ends so a retry can never execute after eviction.
@@ -67,6 +70,6 @@ export function dispatchRoundAction(
     action: { scope: 'round', requestId, roundId: state.roundId, intent: parsedIntent },
   }) : 'invalid-payload';
   records.set(requestId, { fingerprint, rejection });
-  history.set(source.seatId, records);
+  history.set(historyKey, records);
   return rejection;
 }

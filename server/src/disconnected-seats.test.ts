@@ -5,7 +5,7 @@ import { expect, it, vi } from 'vitest';
 import {
   ACTION_ACKNOWLEDGEMENT_MESSAGE, ACTION_MESSAGE, IDENTITY_CLAIM_MATCHMAKE_CODE,
   MULTIPLAYER_PROTOCOL_VERSION, REACTOR_RESCUE_ROOM, RECONNECT_SUBPROTOCOL, ROOM_FULL_MATCHMAKE_CODE,
-  type ActionAcknowledgement, type LobbyIntent,
+  type ActionAcknowledgement, type ActionRequest, type LobbyIntent,
 } from '../../shared/src/multiplayer.ts';
 import { startMultiplayerHarness, waitForRoomState } from '../test/multiplayer-harness.ts';
 import { DISCONNECTED_SEAT_GRACE_MS, isRecoverableDisconnect, LOBBY_EXPIRATION_MS, ReactorRescueRoom } from './reactor-rescue-room.ts';
@@ -28,18 +28,38 @@ function drop(room: ReactorRescueRoom, client: CrewClient) {
   return socket;
 }
 
-async function lobby(client: CrewClient, intent: LobbyIntent) {
+async function sendAction(client: CrewClient, action: ActionRequest) {
   let reply: ActionAcknowledgement | undefined;
   const unsubscribe = client.onMessage<ActionAcknowledgement>(ACTION_ACKNOWLEDGEMENT_MESSAGE, (ack) => {
-    if (ack.requestId === 'reservation-test') reply = ack;
+    if (ack.requestId === action.requestId) reply = ack;
   });
   try {
-    client.send(ACTION_MESSAGE, { scope: 'lobby', requestId: 'reservation-test', intent });
+    client.send(ACTION_MESSAGE, action);
     await vi.waitFor(() => expect(reply).toBeDefined());
     return reply;
   } finally {
     unsubscribe();
   }
+}
+
+function lobby(client: CrewClient, intent: LobbyIntent) {
+  return sendAction(client, { scope: 'lobby', requestId: 'reservation-test', intent });
+}
+
+async function launchTwoHumans(host: CrewClient, guest: CrewClient) {
+  const room = productionRoom(host);
+  vi.spyOn(room.clock, 'tick').mockImplementation(() => {});
+  const scheduler = vi.spyOn(room.clock, 'setInterval');
+  for (const [client, role] of [[host, 'engineer'], [guest, 'operator']] as const) {
+    expect(await lobby(client, { kind: 'select-role', role })).toMatchObject({ result: 'accepted' });
+    expect(await lobby(client, { kind: 'set-ready', ready: true })).toMatchObject({ result: 'accepted' });
+  }
+  expect(await lobby(host, { kind: 'launch-round' })).toMatchObject({ result: 'accepted' });
+  const timer = scheduler.mock.results[0]?.value;
+  const { roundId, hostSeatId } = room.state;
+  const guestSeatId = [...room.state.crew.keys()].find((id) => id !== hostSeatId);
+  if (!timer || !roundId || !hostSeatId || !guestSeatId) throw new Error('Expected a two-human round');
+  return { room, timer, roundId, hostSeatId, guestSeatId };
 }
 
 it.each([
@@ -165,6 +185,132 @@ function attemptReconnect(url: URL, credential: string) {
   });
   return { socket, joined };
 }
+
+it('takes over an intentional vacancy in place and keeps the seat bound to its round rules', async () => {
+  const harness = await startMultiplayerHarness({});
+  try {
+    const host = await harness.createRoom<SynchronizedRoomState>(REACTOR_RESCUE_ROOM, { ...compatible, crewSize: 2 });
+    const guest = await harness.joinRoom<SynchronizedRoomState>(host.roomId);
+    const { room, timer, roundId, hostSeatId, guestSeatId } = await launchTwoHumans(host, guest);
+    const original = room.state.crew.get(guestSeatId)!.toJSON();
+    const credential = guest.reconnectionToken.split(':')[1]!;
+    const url = new URL(guest.connection.url!);
+    const socket = room.clients.get(guest.sessionId)!;
+    for (let tick = 0; tick < 40; tick++) timer.tick(1_000);
+    const round = { scope: 'round', roundId } as const;
+    expect(await sendAction(guest, { ...round, requestId: 'cool', intent: { kind: 'cool' } }))
+      .toMatchObject({ result: 'accepted' });
+    expect(await sendAction(guest, { ...round, requestId: 'open', intent: { kind: 'request-coordinated-repair' } }))
+      .toMatchObject({ result: 'accepted' });
+    const { crew: beforeCrew, ...beforeRound } = room.state.toJSON();
+    await guest.leave();
+    const patched = await waitForRoomState(host, (state) => state.crew.get(guestSeatId)?.isBot === true);
+    const { crew: afterCrew, ...afterRound } = patched.toJSON();
+    expect(afterRound).toEqual(beforeRound);
+    expect(Object.keys(afterCrew)).toEqual(Object.keys(beforeCrew));
+    const bot = patched.crew.get(guestSeatId)!;
+    expect(bot).toMatchObject({
+      role: original.role, joinOrder: original.joinOrder, connected: false, botOrigin: 'takeover',
+      displayName: `Bot ${original.joinOrder}`,
+    });
+    expect(bot.playerId).toBeTruthy();
+    expect(bot.playerId).not.toBe(original.playerId);
+    expect(bot.actionEligibleTicks.get('cool')).toBe(44);
+    expect(patched.activeIncident).toBe('cooling-malfunction');
+    expect(patched.hostSeatId).toBe(hostSeatId);
+    const publicState = JSON.stringify(patched.toJSON());
+    expect(publicState.includes(credential) || publicState.includes(guest.sessionId)).toBe(false);
+    expect(await attemptReconnect(url, credential).joined).toBe(false);
+    const botIdentity = bot.playerId;
+    room.onLeave(socket, CloseCode.CONSENTED);
+    room.expireDisconnectedSeats();
+    expect(room.state.crew.get(guestSeatId)?.playerId).toBe(botIdentity);
+
+    timer.tick(1_000);
+    timer.tick(1_000);
+    expect(room.state.crew.get(guestSeatId)?.actionEligibleTicks.get('cool')).toBe(44);
+    expect(room.state.crew.get(guestSeatId)?.actionEligibleTicks.get('route-power')).toBe(48);
+    expect(room.state.energy).toBe(42);
+    expect(room.state.cooperationComplete).toBe(false);
+    const cooperationRequestId = room.state.coordinatedRepairRequest!.id;
+    expect(room.state.coordinatedRepairRequest?.requestingSeatId).toBe(guestSeatId);
+    expect(await sendAction(host, {
+      ...round, requestId: 'confirm', intent: { kind: 'confirm-coordinated-repair', cooperationRequestId },
+    })).toMatchObject({ result: 'accepted' });
+    expect(room.state.cooperationComplete).toBe(true);
+
+    for (let tick = 42; tick < 180 && timer.active; tick++) timer.tick(1_000);
+    await waitForRoomState(host, (state) => state.phase === 'ended');
+    expect(timer.active).toBe(false);
+    expect(room.state.roundSummary?.crew.find((seat) => seat.seatId === guestSeatId))
+      .toMatchObject({ playerId: original.playerId, isBot: false });
+    expect(await lobby(host, { kind: 'replay', roundId })).toMatchObject({ result: 'accepted' });
+    await waitForRoomState(host, (state) => state.phase === 'lobby' && !state.crew.has(guestSeatId));
+    const newcomer = await harness.joinRoom<SynchronizedRoomState>(host.roomId);
+    expect(await lobby(newcomer, { kind: 'select-role', role: 'operator' })).toMatchObject({ result: 'accepted' });
+  } finally {
+    await harness.close();
+  }
+});
+
+it.each(['before', 'at', 'crossing'] as const)('resolves an active host reconnect %s the deadline', async (timing) => {
+  const harness = await startMultiplayerHarness({});
+  let now = 0;
+  const clock = vi.spyOn(performance, 'now').mockImplementation(() => now);
+  try {
+    const host = await harness.createRoom<SynchronizedRoomState>(REACTOR_RESCUE_ROOM, { ...compatible, crewSize: 2 });
+    const guest = await harness.joinRoom<SynchronizedRoomState>(host.roomId);
+    const { room, timer, roundId, hostSeatId, guestSeatId } = await launchTwoHumans(host, guest);
+    const playerId = room.state.crew.get(hostSeatId)?.playerId;
+    const url = new URL(host.connection.url!);
+    const credential = host.reconnectionToken.split(':')[1]!;
+    const dropped = drop(room, host);
+    await waitForRoomState(guest, (state) => state.crew.get(hostSeatId)?.connected === false);
+    now = DISCONNECTED_SEAT_GRACE_MS - 1;
+    room.onLeave(dropped, CloseCode.ABNORMAL_CLOSURE);
+    timer.tick(1_000);
+    timer.tick(1_000);
+    expect(room.state).toMatchObject({ roundId, hostSeatId, elapsedTicks: 2 });
+    expect(room.state.coordinatedRepairRequest).toBeUndefined();
+    expect(room.state.crew.get(hostSeatId)).toMatchObject({ connected: false, isBot: false, playerId });
+
+    const before = timing === 'before';
+    const restore = room.onReconnect.bind(room);
+    const restoration = vi.spyOn(room, 'onReconnect').mockImplementationOnce((client) => {
+      if (timing === 'crossing') now++;
+      restore(client);
+    });
+    if (timing === 'at') now++;
+    const attempt = attemptReconnect(url, credential);
+    try {
+      expect(await attempt.joined).toBe(before);
+      expect(restoration).toHaveBeenCalledTimes(timing === 'at' ? 0 : 1);
+      now = DISCONNECTED_SEAT_GRACE_MS;
+      room.expireDisconnectedSeats();
+      room.expireDisconnectedSeats();
+      expect(await attemptReconnect(url, credential).joined).toBe(false);
+      const state = await waitForRoomState(guest, (snapshot) => snapshot.hostSeatId === (before ? hostSeatId : guestSeatId)
+        && snapshot.crew.get(hostSeatId)?.connected === before);
+      expect(state.crew.get(hostSeatId)).toMatchObject({ role: 'engineer', isBot: !before });
+      expect(state.crew.size).toBe(2);
+      if (before) {
+        expect(state.crew.get(hostSeatId)?.playerId).toBe(playerId);
+        expect(room.clients).toHaveLength(2);
+      } else {
+        expect(state.crew.get(hostSeatId)?.playerId).not.toBe(playerId);
+        expect(room.clients).toHaveLength(1);
+        await guest.leave();
+        await vi.waitFor(() => expect(matchMaker.getLocalRoomById(host.roomId)).toBeUndefined());
+        expect(timer.active).toBe(false);
+      }
+    } finally {
+      attempt.socket.close(CloseCode.CONSENTED);
+    }
+  } finally {
+    clock.mockRestore();
+    await harness.close();
+  }
+});
 
 it('allows exactly one held host reconnect and rejects invalid, cross-room and consumed credentials', async () => {
   const harness = await startMultiplayerHarness({});

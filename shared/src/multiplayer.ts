@@ -8,7 +8,7 @@ export const YOUR_SEAT_MESSAGE = 'your-seat';
 export const REACTOR_RESCUE_ROOM = 'reactor-rescue';
 export const MULTIPLAYER_PROTOCOL_VERSION = 10;
 export const RECONNECT_SUBPROTOCOL = 'reactor-rescue.reconnect';
-export type BotSeatOrigin = 'lobby' | 'launch-fill';
+export type BotSeatOrigin = 'lobby' | 'launch-fill' | 'takeover';
 
 export type StationIncidentKind = 'cooling-malfunction' | 'power-fluctuation' | 'structural-instability';
 

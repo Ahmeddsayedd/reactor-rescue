@@ -62,6 +62,16 @@ export async function startMultiplayerHarness(roomTypes: Record<string, new () =
 
     return {
       origin,
+      async resolveRoomCode(code: string | undefined): Promise<string> {
+        if (!code) throw new Error('Expected a synchronized room code');
+        const response = await fetch(new URL(`/room-code?code=${encodeURIComponent(code)}`, origin), {
+          signal: AbortSignal.timeout(2_000),
+        });
+        if (!response.ok) throw new Error(`Room code lookup returned HTTP ${response.status}`);
+        const { roomId } = await response.json() as { roomId?: unknown };
+        if (typeof roomId !== 'string' || !roomId) throw new Error('Expected a resolved room ID');
+        return roomId;
+      },
       createRoom: <State>(name: string, options: Record<string, unknown> = { protocolVersion: MULTIPLAYER_PROTOCOL_VERSION }) =>
         connect<State>((client) => client.create<State>(name, options)),
       joinRoom: <State>(id: string, options: Record<string, unknown> = { protocolVersion: MULTIPLAYER_PROTOCOL_VERSION }) =>

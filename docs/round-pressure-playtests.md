@@ -31,7 +31,19 @@ The scripted crew routes at energy 48 or below, cools at temperature 55 or above
 | 2 humans, resource actions only | 180 | Defeat, cooperation incomplete | 45 / 55 / 85 | No | 580 |
 | 2 humans, coordinated with no inputs at ticks 40–49 | 180 | Victory, stabilized | 45 / 55 / 85 | Tick 12 | 880 |
 
-Coordinated human teams won with 18 cooling actions, 16 routes, and the repair request and confirmation. All three human-only crew sizes produced the same readings under this policy. The third seat's repair threshold was never reached. In each active mixed crew, bots opened two repair requests and routed power four times. The human confirmed once, cooled 18 times, and routed 13 times. With three bots and just one human confirmation, the bots supplied all 21 cooling actions and 18 power routes. Human participation is required to complete the objective, but one input was sufficient in that fixture.
+Coordinated human teams won with 18 cooling actions, 16 routes, and the repair request and confirmation. All three human-only crew sizes produced the same readings under this policy. The last occupied human seat requests repair, including the Technician in the three-seat crew. The resource strategy did not reach the threshold for a standard Technician repair. In each active mixed crew, bots opened two repair requests and routed power four times. The human confirmed once, cooled 18 times, and routed 13 times. With three bots and just one human confirmation, the bots supplied all 21 cooling actions and 18 power routes. Human participation is required to complete the objective, but one input was sufficient in that fixture.
+
+## Full-round integration verification
+
+[Issue #100](https://github.com/Ahmeddsayedd/reactor-rescue/issues/100) extends the matrix above. Independent SDK clients run over loopback WebSockets against the production room. Guests resolve the invite over HTTP. The suite verifies role selection, readiness, launch-fill bot identities, request-correlated acknowledgements, synchronized telemetry at sampled ticks, and the Engineer cooling and Operator routing benefits. It checks same-seat repair rejection with intact state and distinct-seat completion. A pass-through dispatcher spy observes accepted human and bot intents and confirms bot actions occur on the production cadence. The tests advance the actual round timer one logical second at a time and wait for bounded client patches. Each client receives the same terminal reason, resources, score components, and launch roster. Advancing a stopped timer and submitting a late action preserve the terminal snapshot.
+
+The [round launch suite](../server/src/round-launch.test.ts) runs a separate two-human victory at tick 180 (865 points), then a meltdown at tick 61 (248 points) in the same room. It resolves the original invite in both replay lobbies, verifies fresh round IDs and reset telemetry on relaunch, and rejects stale actions and cooperative requests. A concurrent room keeps its own invite, round ID, clock, and cooperative request.
+
+```sh
+npm test -- server/src/round-pressure.test.ts server/src/round-launch.test.ts
+```
+
+These are automated scenarios in one local process. The mixed matrix uses one human controller with one to three launch-fill bots. Browser interaction, human coordination, network latency, and hosted behavior were outside this verification.
 
 ### Incident pressure
 

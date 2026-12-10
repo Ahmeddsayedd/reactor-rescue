@@ -17,6 +17,30 @@ The [Blueprint](../render.yaml) specifies one Free instance with automatic appli
 2. Create a two-seat room and copy its invite link. Open the link in a second browser and join. Verify both browsers see the same roster. In the network inspector, confirm that room-code lookup uses HTTPS on the same origin and both WebSocket upgrades return 101 on WSS.
 3. Keep the two connections open for at least 20 minutes during an active test session. Verify later changes to roles or readiness still propagate over the same connections, then launch the round. Record the service URL, deploy commit, one-instance setting, test duration, and results in issue #97. Account authorization, provisioning, and this live check are owner-operated.
 
+## Deployment smoke command
+
+Run from the repository root with Node 24 and the locked dependencies installed.
+
+```sh
+npm run smoke:deployment -- https://reactor-rescue.onrender.com
+```
+
+The command requires the target origin explicitly. Use HTTPS for deployed services and HTTP only for loopback testing. It checks the health response, homepage, one JavaScript and one CSS asset, and matching-origin WSS. It creates one dedicated two-seat lobby, resolves its code, joins as a second independent SDK client, and verifies both clients see distinct human seats and the server's accepted Engineer selection.
+
+The default version comes from the checkout's shared protocol. For a known earlier deployed release with the same lobby contract, append `--protocol-version N` using the version from that revision. The command reports a protocol incompatibility on HTTP 409. It never negotiates a version automatically.
+
+Health warm-up makes at most three attempts, each bounded at 25 seconds, with waits of four and six seconds after a request failure or HTTP 502, 503, or 504. Other HTTP requests and WebSocket handshakes have eight-second deadlines. Room creation and join each run once. The check phase has a 120-second deadline, with up to four additional seconds for cleanup. The process watchdog allows one final second for shutdown. [Render Free service wake-up](https://render.com/docs/free#spinning-down-on-idle)
+
+Each check prints a result. Exit `0` means the smoke check passed, `1` identifies a failed hosting, transport, protocol, application, or cleanup check, and `2` indicates invalid command arguments. The command asks both clients to leave and falls back to consented socket close if the SDK leave stalls. Empty rooms then follow the deployed lobby expiry policy. The run exercises lobby transport and synchronization. Browser interaction, active-round behavior, and sustained-session testing remain separate.
+
+### Observed public run
+
+On December 10, 2026, from **21:22:28 to 21:22:51 UTC**, the public target passed health, homepage, JavaScript, and CSS. It rejected the checkout's protocol 11 with HTTP 409, yielding exit `1` at room creation.
+
+The [GitHub deployment record](https://api.github.com/repos/Ahmeddsayedd/reactor-rescue/deployments/8180111574) reports revision `b7c15a0d92e0746a670e9cfe81d996349e74a79b` and a [successful deployment to this public origin](https://api.github.com/repos/Ahmeddsayedd/reactor-rescue/deployments/8180111574/statuses). That revision uses protocol 1. This is the recorded deploy revision. The smoke command does not read a commit identifier from the service.
+
+From **21:24:21 to 21:24:27 UTC**, a follow-up with `--protocol-version 1` passed health, homepage, both assets, WSS room creation, room-code lookup, independent WSS join, and synchronized Engineer selection. The command used the consented WebSocket fallback after an SDK leave deadline and confirmed both clients closed. The run exited `0`. The lobby's eventual expiry was verified in the local integration tests.
+
 ## Public transport preview
 
 The owner reported the initial Render Free deployment at revision `b7c15a0`. The public origin is [reactor-rescue.onrender.com](https://reactor-rescue.onrender.com).

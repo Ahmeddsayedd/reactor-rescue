@@ -12,12 +12,12 @@ import { RoomAnnouncements } from './room-announcements.tsx';
 import { RoundResults } from './round-results.tsx';
 
 function isPending(status: ReturnType<typeof useRoomConnection>['status']) {
-  return status === 'creating' || status === 'joining' || status === 'leaving';
+  return status === 'creating' || status === 'joining' || status === 'restoring' || status === 'leaving';
 }
 
 export function InviteControls({ page }: { page: URL }) {
   const invite = readInviteLink(page);
-  const [connection] = useState(createRoomConnection);
+  const [connection] = useState(() => createRoomConnection());
   const [crewSize, setCrewSize] = useState<CrewSize>(DEFAULT_CREW_SIZE);
   const [roomCodeInput, setRoomCodeInput] = useState('');
   const [invalidCode, setInvalidCode] = useState(false);
@@ -29,6 +29,13 @@ export function InviteControls({ page }: { page: URL }) {
   const previousScreen = useRef(screen);
   const focusId = screen === 'active' ? 'reactor-dashboard-title' : screen === 'ended' ? 'mission-results-title'
     : screen === 'lobby' ? 'crew-lobby-title' : invite.status === 'valid' ? 'join-room-title' : 'create-room-title';
+
+  useLayoutEffect(() => {
+    void connection.restore();
+    const onPageHide = (event: PageTransitionEvent) => { if (!event.persisted) connection.pageExit(); };
+    window.addEventListener('pagehide', onPageHide);
+    return () => window.removeEventListener('pagehide', onPageHide);
+  }, [connection]);
 
   useLayoutEffect(() => {
     if (previousScreen.current === screen) return;
@@ -47,8 +54,9 @@ export function InviteControls({ page }: { page: URL }) {
   }
 
   function renderScreen() {
-    if (invite.status === 'invalid') {
+    if (invite.status === 'invalid' && !isPending(snapshot.status) && snapshot.status !== 'connected') {
       return <div className="invite-controls room-entry room-entry--invite">
+        {snapshot.status === 'error' && <p className="room-entry-feedback" role="alert">{snapshot.error}</p>}
         <p className="room-entry-feedback" role="alert">{connectionProblem('invalid-room-code').error}</p>
         <a href="/">Return to Reactor Rescue</a>
       </div>;
@@ -96,7 +104,8 @@ export function InviteControls({ page }: { page: URL }) {
     const busy = isPending(snapshot.status);
     const invited = invite.status === 'valid';
     const pendingMessage = snapshot.status === 'creating' ? 'Creating room…'
-      : snapshot.status === 'joining' ? 'Joining room…' : 'Leaving room…';
+      : snapshot.status === 'joining' ? 'Joining room…'
+        : snapshot.status === 'restoring' ? 'Restoring previous session…' : 'Leaving room…';
 
     function createRoom(event: FormEvent<HTMLFormElement>) {
       event.preventDefault();

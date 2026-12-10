@@ -4,11 +4,13 @@ import type { SynchronizedRoomState } from '../../server/src/room-state.ts';
 import { DEFAULT_HTTP_PORT } from '../../shared/src/health.ts';
 import {
   ACTION_ACKNOWLEDGEMENT_MESSAGE, ACTION_MESSAGE, MULTIPLAYER_PROTOCOL_VERSION, REACTOR_RESCUE_ROOM,
-  RECONNECT_SUBPROTOCOL, YOUR_SEAT_MESSAGE,
+  YOUR_SEAT_MESSAGE,
   type ActionAcknowledgement, type ActionRequest, type ConnectionErrorCode, type CrewSize,
 } from '../../shared/src/multiplayer.ts';
 import { ROOM_CODE_PATH } from '../../shared/src/room-code.ts';
 import { classifyConnectionCode, ConnectionFailure, connectionProblem, describeConnectionFailure } from './connection-errors.ts';
+import { recoveryStore, type RecoverySession, type SessionStorage } from './recovery-session.ts';
+import { dropForNavigation, offerCredential, recoverRoom } from './recovery-transport.ts';
 
 type RoomState = ReturnType<SynchronizedRoomState['toJSON']>;
 export type RoomSnapshot = Readonly<Omit<RoomState, 'crew'>> & {
@@ -19,7 +21,7 @@ type ConnectionSnapshot =
   | { readonly status: 'idle' | 'leaving' }
   | { readonly status: 'joining'; readonly roomId: string }
   | { readonly status: 'joining'; readonly roomCode: string }
-  | { readonly status: 'creating' }
+  | { readonly status: 'creating' | 'restoring' }
   | {
     readonly status: 'connected';
     readonly roomId: string;
@@ -32,7 +34,8 @@ type ConnectionSnapshot =
   | { readonly status: 'error'; readonly error: string; readonly errorCode: ConnectionErrorCode };
 
 const idle: ConnectionSnapshot = { status: 'idle' };
-type ConnectionTarget = { roomId: string } | { roomCode: string } | { create: true; crewSize?: CrewSize };
+type ConnectionTarget = { roomId: string } | { roomCode: string } | { create: true; crewSize?: CrewSize }
+  | { recovery: RecoverySession };
 
 function roomSnapshot(state: SynchronizedRoomState): RoomSnapshot {
   const snapshot = state.toJSON();
@@ -67,12 +70,16 @@ async function resolveInvite(client: Client, roomCode: string, signal: AbortSign
 }
 
 /** Owns one room. Mounting a React subscriber never initiates a join. */
-export function createRoomConnection(endpoint?: string) {
+export function createRoomConnection(
+  endpoint?: string, storage: () => SessionStorage | undefined = () => globalThis.window?.sessionStorage,
+) {
   const listeners = new Set<() => void>();
   let snapshot: ConnectionSnapshot = idle;
   let active: { room: Room<unknown, SynchronizedRoomState>; recovering: boolean; detach: () => void } | undefined;
   let pending: { key: string; result: Promise<boolean>; abort: AbortController } | undefined;
   let leaving: Promise<void> | undefined;
+  let navigating = false;
+  const savedSession = () => recoveryStore(endpoint ?? defaultEndpoint(), storage);
 
   function publish(next: ConnectionSnapshot) {
     snapshot = next;
@@ -81,7 +88,7 @@ export function createRoomConnection(endpoint?: string) {
     }
   }
 
-  function attach(room: Room<unknown, SynchronizedRoomState>) {
+  function attach(room: Room<unknown, SynchronizedRoomState>, restoring: boolean) {
     const onState = (state: SynchronizedRoomState) => {
       if (active?.room === room && snapshot.status === 'connected') {
         active.recovering = false;
@@ -90,6 +97,10 @@ export function createRoomConnection(endpoint?: string) {
     };
     const onDrop = () => {
       if (active?.room === room) active.recovering = true;
+    };
+    const onReconnect = () => {
+      // The SDK assigns the rotated credential after firing onReconnect.
+      queueMicrotask(() => { if (active?.room === room) savedSession().save(room); });
     };
     const onError = (code: number) => {
       if (active?.room === room && !active.recovering && snapshot.status === 'connected') {
@@ -100,6 +111,7 @@ export function createRoomConnection(endpoint?: string) {
       if (active?.room !== room) return;
       active.detach();
       active = undefined;
+      savedSession().clear();
       publish({ status: 'error', ...connectionProblem(classifyConnectionCode(code)) });
     };
     const removeAcknowledgement = room.onMessage<ActionAcknowledgement>(ACTION_ACKNOWLEDGEMENT_MESSAGE, (acknowledgement) => {
@@ -108,54 +120,69 @@ export function createRoomConnection(endpoint?: string) {
       }
     });
     const removeSeatIdentity = room.onMessage<string>(YOUR_SEAT_MESSAGE, (seatId) => {
-      if (active?.room === room && snapshot.status === 'connected') publish({ ...snapshot, seatId });
+      if (active?.room === room && snapshot.status === 'connected' && snapshot.seatId !== seatId) {
+        publish({ ...snapshot, seatId });
+      }
     });
-    active = { room, recovering: false, detach: () => {
+    active = { room, recovering: restoring, detach: () => {
       removeAcknowledgement();
       removeSeatIdentity();
       room.onStateChange.remove(onState);
       room.onError.remove(onError);
       room.onLeave.remove(onLeave);
       room.onDrop.remove(onDrop);
+      room.onReconnect.remove(onReconnect);
     } };
     room.onStateChange(onState);
     room.onError(onError);
     room.onLeave(onLeave);
     room.onDrop(onDrop);
+    room.onReconnect(onReconnect);
+    savedSession().save(room);
     publish({ status: 'connected', roomId: room.roomId, state: room.state && roomSnapshot(room.state) });
   }
 
   function connect(target: ConnectionTarget): Promise<boolean> {
-    if (leaving) return Promise.resolve(false);
+    if (leaving || navigating) return Promise.resolve(false);
     if (active) {
-      return Promise.resolve(!('create' in target) && ('roomId' in target
+      return Promise.resolve(!('create' in target) && !('recovery' in target) && ('roomId' in target
         ? active.room.roomId === target.roomId
         : active.room.state?.roomCode === target.roomCode));
     }
-    const key = 'create' in target ? `create:${target.crewSize ?? ''}` : 'roomId' in target ? `id:${target.roomId}` : `code:${target.roomCode}`;
+    const key = 'recovery' in target ? 'restore' : 'create' in target ? `create:${target.crewSize ?? ''}`
+      : 'roomId' in target ? `id:${target.roomId}` : `code:${target.roomCode}`;
     if (pending) return pending.key === key ? pending.result : Promise.resolve(false);
 
     const abort = new AbortController();
     const result = Promise.resolve().then(async () => {
       let room: Room<unknown, SynchronizedRoomState> | undefined;
       try {
-        if (leaving) return false;
+        if (leaving || navigating) return false;
         const client = new Client(endpoint ?? defaultEndpoint());
         const options = { protocolVersion: MULTIPLAYER_PROTOCOL_VERSION, includeSeatId: true };
-        if ('create' in target) {
+        if ('recovery' in target) {
+          room = await recoverRoom(client, target.recovery, abort.signal);
+          if (!room) {
+            throw new ConnectionFailure('room-unavailable', 'Your previous session could not be restored. Create or join a room to continue.');
+          }
+        } else if ('create' in target) {
           room = await client.create<SynchronizedRoomState>(REACTOR_RESCUE_ROOM, { ...options, crewSize: target.crewSize });
         } else {
           const roomId = 'roomId' in target ? target.roomId : await resolveInvite(client, target.roomCode, abort.signal);
-          if (leaving) return false;
+          if (leaving || navigating) return false;
           room = await client.joinById<SynchronizedRoomState>(roomId, options);
         }
         configureReconnection(room);
+        if (navigating) {
+          dropForNavigation(room);
+          return false;
+        }
         if (leaving) {
           await room.leave();
           return false;
         }
         if (!room.connection.isOpen) throw new ConnectionFailure('network-unavailable');
-        attach(room);
+        attach(room, 'recovery' in target);
         return true;
       } catch (error) {
         if (room && active?.room === room) {
@@ -163,7 +190,8 @@ export function createRoomConnection(endpoint?: string) {
           active = undefined;
         }
         if (room?.connection.isOpen) room.connection.close();
-        if (!leaving || room) {
+        if ('recovery' in target && !navigating) savedSession().clear();
+        if (!leaving && !navigating) {
           publish({ status: 'error', ...describeConnectionFailure(error) });
         }
         return false;
@@ -172,11 +200,14 @@ export function createRoomConnection(endpoint?: string) {
       }
     });
     pending = { key, result, abort };
-    publish('create' in target ? { status: 'creating' } : { status: 'joining', ...target });
+    publish('recovery' in target ? { status: 'restoring' }
+      : 'create' in target ? { status: 'creating' } : { status: 'joining', ...target });
     return result;
   }
 
   function leave(): Promise<void> {
+    if (navigating) return Promise.resolve();
+    savedSession().clear();
     if (leaving) return leaving;
     if (!active && !pending) {
       if (snapshot !== idle) publish(idle);
@@ -203,6 +234,23 @@ export function createRoomConnection(endpoint?: string) {
     return leaving;
   }
 
+  function restore() {
+    if (pending) return pending.key === 'restore' ? pending.result : Promise.resolve(false);
+    if (active || leaving || navigating || snapshot !== idle) return Promise.resolve(false);
+    const recovery = savedSession().read();
+    return recovery ? connect({ recovery }) : Promise.resolve(false);
+  }
+
+  function pageExit() {
+    navigating = true;
+    pending?.abort.abort();
+    if (!active) return;
+    const connection = active;
+    active = undefined;
+    connection.detach();
+    dropForNavigation(connection.room);
+  }
+
   function subscribe(listener: () => void) {
     listeners.add(listener);
     return () => {
@@ -225,6 +273,8 @@ export function createRoomConnection(endpoint?: string) {
     joinByCode: (roomCode: string) => connect({ roomCode }),
     create: (crewSize?: CrewSize) => connect({ create: true, ...(crewSize === undefined ? {} : { crewSize }) }),
     leave,
+    restore,
+    pageExit,
     sendAction,
   };
 }
@@ -241,12 +291,7 @@ function configureReconnection(room: Room<unknown, SynchronizedRoomState>) {
   connection.reconnect = ({ reconnectionToken, skipHandshake }) => {
     const url = new URL(endpoint);
     if (skipHandshake) url.searchParams.set('skipHandshake', '1');
-    transport.protocols = [RECONNECT_SUBPROTOCOL, `${RECONNECT_SUBPROTOCOL}.${reconnectionToken}`];
-    try {
-      transport.connect(url.toString(), connection.options);
-    } finally {
-      transport.protocols = undefined;
-    }
+    offerCredential(connection, reconnectionToken, () => transport.connect(url.toString(), connection.options));
   };
   // The SDK treats a normal WebSocket close as terminal. Explicit room leave
   // uses its own consented close code.

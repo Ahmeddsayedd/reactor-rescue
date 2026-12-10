@@ -42,6 +42,7 @@ it('shows the normalized invited room as a single join form and gives malformed 
 it.each([
   [{ status: 'creating' }, 'Creating room…'],
   [{ status: 'joining', roomCode: 'ABC234' }, 'Joining room…'],
+  [{ status: 'restoring' }, 'Restoring previous session…'],
   [{ status: 'leaving' }, 'Leaving room…'],
 ] as const)('disables both forms during $0.status', (snapshot, message) => {
   const markup = renderEntry('/', snapshot);

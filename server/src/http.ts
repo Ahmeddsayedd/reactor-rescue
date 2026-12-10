@@ -1,4 +1,4 @@
-import { once } from 'node:events';
+import { once, setMaxListeners } from 'node:events';
 import { createServer, type IncomingMessage, type RequestListener, type ServerResponse } from 'node:http';
 import { createRouter, matchMaker, Server, ServerError } from '@colyseus/core';
 import { HEALTH_PATH } from '../../shared/src/health.ts';
@@ -11,6 +11,8 @@ import {
   AdmissionTraffic, MATCHMAKING_BODY_TIMEOUT_MS, MAX_MATCHMAKING_BODY_BYTES,
   MAX_MULTIPLAYER_MESSAGE_BYTES, MAX_PENDING_ADMISSIONS_PER_PEER,
 } from './traffic-limits.ts';
+
+const HTTP_SHUTDOWN_GRACE_MS = 5_000;
 
 function requestPath(url: string | undefined) {
   return url?.split('?', 1)[0];
@@ -31,7 +33,7 @@ const handleHttpRequest: RequestListener = (request, response) => {
   response.end(JSON.stringify({ status: 'ok' }));
 };
 
-function readMatchmakingBody(request: IncomingMessage) {
+function readMatchmakingBody(request: IncomingMessage, shutdownSignal: AbortSignal) {
   return new Promise<Buffer>((resolve, reject) => {
     const chunks: Buffer[] = [];
     let bytes = 0;
@@ -41,6 +43,7 @@ function readMatchmakingBody(request: IncomingMessage) {
       request.removeListener('data', read);
       request.removeListener('end', end);
       request.removeListener('close', closed);
+      shutdownSignal.removeEventListener('abort', abort);
     }
     function fail(code: number, message: string) {
       finish();
@@ -62,7 +65,12 @@ function readMatchmakingBody(request: IncomingMessage) {
     function closed() {
       fail(400, 'invalid-payload');
     }
+    function abort() {
+      fail(503, 'admission-unavailable');
+    }
     request.on('data', read).once('end', end).once('close', closed).once('error', closed);
+    shutdownSignal.addEventListener('abort', abort, { once: true });
+    if (shutdownSignal.aborted) abort();
   });
 }
 
@@ -95,9 +103,11 @@ async function reserveReactorSeat(request: Request) {
 
   try {
     await ReactorRescueRoom.onAuth('', options);
+    if (request.signal.aborted) throw new ServerError(503, 'admission-unavailable');
     // Let Colyseus release expired holds before the synchronous admission check.
     room.expireDisconnectedSeats();
     const listing = await matchMaker.driver.findOne({ roomId });
+    if (request.signal.aborted) throw new ServerError(503, 'admission-unavailable');
     if (!listing || matchMaker.getLocalRoomById(roomId) !== room) {
       throw new ServerError(ADMISSION_UNAVAILABLE_MATCHMAKE_CODE, 'admission-unavailable');
     }
@@ -115,26 +125,35 @@ export function createMultiplayerServer(serveClient?: RequestListener, trafficNo
   const roomCodes = new RoomCodes();
   const httpTraffic = new AdmissionTraffic();
   const socketTraffic = new AdmissionTraffic();
+  const stopAdmissions = new AbortController();
+  // Admission limits already bound the number of readers using this signal.
+  setMaxListeners(0, stopAdmissions.signal);
+  const pendingAdmissions = new Set<Promise<void>>();
   let starting: Promise<void> | undefined;
   let shutdown: Promise<void> | undefined;
-  let stopping = false;
+  const transport = new ReconnectionTransport({
+    server: httpServer,
+    maxPayload: MAX_MULTIPLAYER_MESSAGE_BYTES,
+    handleProtocols: (protocols) => protocols.has(RECONNECT_SUBPROTOCOL) ? RECONNECT_SUBPROTOCOL : false,
+    beforeUpgrade: (request) => {
+      if (stopAdmissions.signal.aborted) return new Response(null, { status: 503 });
+      if (new URL(request.url, 'http://server').searchParams.has('reconnectionToken')) {
+        return new Response(null, { status: 403 });
+      }
+    },
+  }, socketTraffic, trafficNow);
   const gameServer = new Server({
-    transport: new ReconnectionTransport({
-      server: httpServer,
-      maxPayload: MAX_MULTIPLAYER_MESSAGE_BYTES,
-      handleProtocols: (protocols) => protocols.has(RECONNECT_SUBPROTOCOL) ? RECONNECT_SUBPROTOCOL : false,
-      beforeUpgrade: (request) => {
-        if (stopping) return new Response(null, { status: 503 });
-        if (new URL(request.url, 'http://server').searchParams.has('reconnectionToken')) {
-          return new Response(null, { status: 403 });
-        }
-      },
-    }, socketTraffic, trafficNow),
+    transport,
     gracefullyShutdown: false,
     greet: false,
   });
   gameServer.router = createRouter({}, { onRequest: reserveReactorSeat });
   gameServer.define(REACTOR_RESCUE_ROOM, class extends ReactorRescueRoom {
+    static override async onAuth(token: string, options: unknown) {
+      if (stopAdmissions.signal.aborted) throw new ServerError(503, 'admission-unavailable');
+      return super.onAuth(token, options);
+    }
+
     constructor() {
       super(roomCodes, trafficNow);
     }
@@ -189,17 +208,21 @@ export function createMultiplayerServer(serveClient?: RequestListener, trafficNo
     }
     peer.pending++;
     try {
-      const body = await readMatchmakingBody(request);
-      if (response.destroyed || stopping) {
+      const body = await readMatchmakingBody(request, stopAdmissions.signal);
+      if (response.destroyed || stopAdmissions.signal.aborted) {
         rejectAdmission(response, 503, 'admission-unavailable');
         return;
       }
       const url = new URL(`http://localhost${request.url}`);
       const result: Response = await gameServer.router.handler(new Request(url, {
-        method: 'POST', headers, body: new TextDecoder('utf-8', { fatal: true }).decode(body),
+        method: 'POST', headers, body: new TextDecoder('utf-8', { fatal: true }).decode(body), signal: stopAdmissions.signal,
       }));
       const payload = Buffer.from(await result.arrayBuffer());
       if (response.destroyed) return;
+      if (stopAdmissions.signal.aborted) {
+        rejectAdmission(response, 503, 'admission-unavailable');
+        return;
+      }
       result.headers.forEach((value, name) => response.setHeader(name, value));
       response.setHeader('Content-Length', payload.length);
       response.writeHead(result.status).end(payload);
@@ -225,12 +248,20 @@ export function createMultiplayerServer(serveClient?: RequestListener, trafficNo
     httpServer.removeListener('request', handleHttpRequest);
     httpServer.on('request', (request, response) => {
       const path = requestPath(request.url);
-      if (stopping) {
+      if (stopAdmissions.signal.aborted) {
         response.writeHead(503, { Connection: 'close' }).end();
       } else if (path === ROOM_CODE_PATH) {
         resolveRoomCode(request, response);
       } else if (path?.startsWith('/matchmake/') && request.method === 'POST') {
-        void handleMatchmakingPost(request, response);
+        const admission = handleMatchmakingPost(request, response);
+        pendingAdmissions.add(admission);
+        void admission.then(
+          () => pendingAdmissions.delete(admission),
+          () => {
+            pendingAdmissions.delete(admission);
+            response.destroy();
+          },
+        );
       } else if (path?.startsWith('/matchmake/')) {
         matchmaking.call(httpServer, request, response);
       } else if (path === HEALTH_PATH || !serveClient) {
@@ -242,25 +273,39 @@ export function createMultiplayerServer(serveClient?: RequestListener, trafficNo
   }
 
   function listen(port: number, host: string) {
-    if (stopping) return Promise.reject(new Error('The multiplayer server is stopping'));
+    if (stopAdmissions.signal.aborted) return Promise.reject(new Error('The multiplayer server is stopping'));
     return starting ??= bind(port, host);
   }
 
   function stop() {
-    stopping = true;
+    stopAdmissions.abort();
     return shutdown ??= (async () => {
       // If a stop arrived while binding, wait for startup to settle.
       await starting?.catch(() => {});
       const closed = httpServer.listening
         ? new Promise<void>((resolve, reject) => {
-          httpServer.close((error) => error ? reject(error) : resolve());
+          const deadline = setTimeout(() => httpServer.closeAllConnections(), HTTP_SHUTDOWN_GRACE_MS);
+          httpServer.close((error) => {
+            clearTimeout(deadline);
+            if (error) reject(error);
+            else resolve();
+          });
         })
         : Promise.resolve();
-      // Stop the HTTP listener before Colyseus locks and disposes its rooms.
-      await Promise.all([closed, gameServer.gracefullyShutdown(false)]);
+      const dispose = async () => {
+        // A request already in the router might still be publishing a room.
+        // Settle those requests before Colyseus takes its inventory of rooms.
+        await Promise.allSettled(pendingAdmissions);
+        await gameServer.gracefullyShutdown(false);
+        await transport.shutdown();
+      };
+      const results = await Promise.allSettled([closed, dispose()]);
       gameServer.removeRoomType(REACTOR_RESCUE_ROOM);
       httpTraffic.clear();
       socketTraffic.clear();
+      for (const result of results) {
+        if (result.status === 'rejected') throw result.reason;
+      }
     })();
   }
 

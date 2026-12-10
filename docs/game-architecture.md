@@ -52,6 +52,14 @@ Permanent departure transfers host authority to the first eligible connected hum
 
 The existing crew roster shows the seat as server-controlled after takeover. The browser has no separate takeover notification or handback control. Room and takeover state are held in memory for the life of the server process.
 
+#### Room disposal and server shutdown
+
+The room retires its code and stops round work as soon as disposal starts. The round timer also drives bot decisions, and the room patch loop checks the lobby expiration deadline. Disposal clears that deadline, drops the private simulation and action history, and releases session, generation, and traffic records. Colyseus rejects held reconnection reservations and clears reservation and room timers. Repeated disconnect callers share the same completion, and delayed action, patch, and tick callbacks cannot update a disposing room. Retired codes remain reserved for the process lifetime so old invites cannot resolve to a different room.
+
+On SIGINT or SIGTERM, the listener stops accepting new work and cancels incomplete matchmaking bodies. The server settles matchmaking requests that already entered the router before Colyseus disposes rooms. HTTP sockets that fail to drain are closed after five seconds. The WebSocket transport closes any sockets left after room disposal, gives them one second to complete the close handshake, and terminates any stragglers. The process reports completed shutdown without including session credentials. Repeated stop calls await the same result.
+
+The [cleanup tests](../server/src/room-cleanup.test.ts) compare live room and timer counts with their baseline across repeated create, play, depart, and expire cycles. They also check reservation timer cancellation and invoke captured callbacks after disposal begins. The [runtime tests](../server/src/runtime.test.ts) cover incomplete and in-flight admissions, socket closure, and shutdown messages on both signals. The measurements cover tracked resources in a single local process. Heap retention and hosted process termination require separate validation.
+
 #### Automated recovery coverage
 
 The [seat lifecycle suite](../server/src/disconnected-seats.test.ts) connects independent clients to the production server on loopback. Lobby scenarios verify that a held seat retains identity, order, and role, clears readiness, counts against capacity, and restores the host across repeated reconnects. Separate cases exercise invalid, cross-room, expired, and consumed credentials, including two sockets racing to claim a single hold.

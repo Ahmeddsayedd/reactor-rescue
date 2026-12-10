@@ -19,7 +19,9 @@ async function run() {
   function onSignal() {
     if (stopping) return;
     stopping = true;
-    void stop().catch((error: unknown) => {
+    void stop().then(() => {
+      console.log('HTTP and Colyseus shut down');
+    }).catch((error: unknown) => {
       console.error('Server shutdown failed:', error);
       process.exitCode = 1;
     }).finally(removeSignalHandlers);

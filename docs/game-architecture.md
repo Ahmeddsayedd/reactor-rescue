@@ -52,6 +52,16 @@ Permanent departure transfers host authority to the first eligible connected hum
 
 The existing crew roster shows the seat as server-controlled after takeover. The browser has no separate takeover notification or handback control. Room and takeover state are held in memory for the life of the server process.
 
+#### Automated recovery coverage
+
+The [seat lifecycle suite](../server/src/disconnected-seats.test.ts) connects independent clients to the production server on loopback. Lobby scenarios verify that a held seat retains identity, order, and role, clears readiness, counts against capacity, and restores the host across repeated reconnects. Separate cases exercise invalid, cross-room, expired, and consumed credentials, including two sockets racing to claim a single hold.
+
+The three-client round scenario drops the host and a guest together while a cooperative repair is open. The observer sees both reservations and receives the next reactor tick. Both recovered clients converge with the observer on the current round, resources, and cooperative request. The scenario then completes the repair, expires a second host hold, verifies bot takeover and host transfer, and continues through round completion and replay. The old credential cannot reclaim the bot seat. An action retry after recovery has no extra effect, a prior-round action is rejected, and its request ID can produce exactly one effect in the new round.
+
+The [traffic tests](../server/src/multiplayer-traffic.test.ts) verify that action budgets survive reconnect while another player keeps acting. The [adapter tests](../client/src/room-connection.test.ts) cover in-page drop and reload recovery through the client adapter. Tests use controlled clocks for grace deadlines, action budgets, and simulation ticks. Socket acknowledgements and bounded state predicates synchronize the clients. These checks cover one process and SDK transports over loopback. Browser, proxy, and hosted network behavior are covered separately by the manual verification steps.
+
+The issue #94 focused run passed all 39 tests across the seat lifecycle, traffic, and adapter suites on Node 24.
+
 ### Multiplayer traffic
 
 | Surface | Server policy |

@@ -7,6 +7,7 @@ export const ACTION_ACKNOWLEDGEMENT_MESSAGE = 'action-acknowledgement';
 export const YOUR_SEAT_MESSAGE = 'your-seat';
 export const REACTOR_RESCUE_ROOM = 'reactor-rescue';
 export const MULTIPLAYER_PROTOCOL_VERSION = 10;
+export const DISCONNECTED_SEAT_GRACE_MS = 30_000;
 export const RECONNECT_SUBPROTOCOL = 'reactor-rescue.reconnect';
 export type BotSeatOrigin = 'lobby' | 'launch-fill' | 'takeover';
 

@@ -2,6 +2,7 @@ import { CloseCode, ErrorCode, Room, type Client } from '@colyseus/sdk';
 import type { SynchronizedRoomState } from '../../server/src/room-state.ts';
 import { REACTOR_RESCUE_ROOM, RECONNECT_SUBPROTOCOL } from '../../shared/src/multiplayer.ts';
 import type { RecoverySession } from './recovery-session.ts';
+import { ConnectionFailure } from './connection-errors.ts';
 
 type GameRoom = Room<unknown, SynchronizedRoomState>;
 
@@ -25,7 +26,7 @@ class RecoveryRoom extends Room<unknown, SynchronizedRoomState> {
       const onError = (code: number | undefined) => {
         cleanup();
         try { this.connection?.close(); } catch { /* The socket may not have been constructed. */ }
-        reject(code === ErrorCode.MATCHMAKE_EXPIRED ? reservationUnavailable : undefined);
+        reject(isReservationUnavailable(code) ? reservationUnavailable : undefined);
       };
       const onJoin = () => {
         cleanup();
@@ -55,6 +56,10 @@ class RecoveryRoom extends Room<unknown, SynchronizedRoomState> {
 
 const reservationUnavailable = Symbol();
 
+export function isReservationUnavailable(code: number | undefined) {
+  return code === ErrorCode.MATCHMAKE_EXPIRED || code === CloseCode.FAILED_TO_RECONNECT;
+}
+
 export async function recoverRoom(client: Client, session: RecoverySession, signal: AbortSignal) {
   const [processId, roomId, sessionId, token] = session;
   const { secure, hostname, port, pathname, searchParams } = client.settings;
@@ -71,10 +76,10 @@ export async function recoverRoom(client: Client, session: RecoverySession, sign
     try {
       return await room.open(url, token, signal);
     } catch (error) {
-      if (error !== reservationUnavailable) break;
+      if (error !== reservationUnavailable) throw new ConnectionFailure('network-unavailable');
     }
   }
-  return undefined;
+  throw new ConnectionFailure('room-unavailable');
 }
 
 export function dropForNavigation(room: GameRoom) {

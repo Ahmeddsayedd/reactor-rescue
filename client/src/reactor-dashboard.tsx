@@ -82,12 +82,31 @@ function ReactorAlerts({ room }: { room: RoomSnapshot }) {
   </section>;
 }
 
+export function ReactorTelemetry({ room, stale = false }: { room: RoomSnapshot; stale?: boolean }) {
+  const { temperature, energy, integrity } = room;
+  const conditions = reactorConditions(room);
+  const coreCondition = Object.values(conditions).includes('Critical') ? 'Critical'
+    : Object.values(conditions).includes('Warning') ? 'Warning' : 'Stable';
+  return <section className="dashboard-telemetry" aria-labelledby="reactor-telemetry-title" data-stale={stale || undefined}>
+    <h2 id="reactor-telemetry-title">{stale ? 'Stale reactor telemetry' : 'Reactor telemetry'}</h2>
+    {stale && <p>Last received readings. The reactor may have changed since the connection dropped.</p>}
+    <ReactorCore temperature={temperature} condition={coreCondition} />
+    <div className="dashboard-resources">
+      <ResourceIndicator label="Reactor temperature" resource="temperature" value={temperature}
+        condition={conditions.temperature} />
+      <ResourceIndicator label="Energy reserves" resource="energy" value={energy}
+        condition={conditions.energy} />
+      <ResourceIndicator label="System integrity" resource="integrity" value={integrity}
+        condition={conditions.integrity} />
+    </div>
+  </section>;
+}
+
 export function ReactorDashboard({ room, localSeatId, children }: { room: RoomSnapshot; localSeatId?: string; children?: ReactNode }) {
-  const { temperature, energy, integrity, durationTicks, elapsedTicks } = room;
+  const { durationTicks, elapsedTicks } = room;
   const conditions = reactorConditions(room);
   const warnings = [conditions.temperature === 'Critical' && 'Critical heat', conditions.energy === 'Critical' && 'Energy depleted',
     conditions.integrity === 'Critical' && 'Integrity depleted'].filter(Boolean).join(' · ');
-  const coreCondition = warnings ? 'Critical' : Object.values(conditions).includes('Warning') ? 'Warning' : 'Stable';
   return <>
     <header className="dashboard-header" data-critical={!!warnings}>
       <div>
@@ -101,18 +120,7 @@ export function ReactorDashboard({ room, localSeatId, children }: { room: RoomSn
       </div>
       <RepairObjective room={room} localSeatId={localSeatId} />
     </header>
-    <section className="dashboard-telemetry" aria-labelledby="reactor-telemetry-title">
-      <h2 id="reactor-telemetry-title">Reactor telemetry</h2>
-      <ReactorCore temperature={temperature} condition={coreCondition} />
-      <div className="dashboard-resources">
-        <ResourceIndicator label="Reactor temperature" resource="temperature" value={temperature}
-          condition={conditions.temperature} />
-        <ResourceIndicator label="Energy reserves" resource="energy" value={energy}
-          condition={conditions.energy} />
-        <ResourceIndicator label="System integrity" resource="integrity" value={integrity}
-          condition={conditions.integrity} />
-      </div>
-    </section>
+    <ReactorTelemetry room={room} />
     <ReactorAlerts room={room} />
     <div className="dashboard-workspace">
       {children}

@@ -46,7 +46,8 @@ async function reserveReactorSeat(request: Request) {
   }
 
   try {
-    room.expireLobbyIfDue();
+    // Let Colyseus release expired holds before the synchronous admission check.
+    room.expireDisconnectedSeats();
     await ReactorRescueRoom.onAuth('', options);
     const listing = await matchMaker.driver.findOne({ roomId });
     if (!listing || matchMaker.getLocalRoomById(roomId) !== room) {

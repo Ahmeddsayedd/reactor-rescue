@@ -85,7 +85,7 @@ export class ReactorRescueRoom extends Room<{ state: SynchronizedRoomState }> {
   }
 
   expireLobbyIfDue() {
-    this.#expireDisconnectedSeats();
+    this.expireDisconnectedSeats();
     if (!this.#code || !this.#isLobbyExpired()) return false;
     // Close admission and retire the code before asynchronous Colyseus disposal.
     this.#releaseRoomCode();
@@ -100,7 +100,7 @@ export class ReactorRescueRoom extends Room<{ state: SynchronizedRoomState }> {
   }
 
   checkAdmission() {
-    this.#expireDisconnectedSeats();
+    this.expireDisconnectedSeats();
     this.#checkLobbyAdmission();
     if (this.hasReachedMaxClients()) throw new ServerError(ROOM_FULL_MATCHMAKE_CODE, 'room-full');
     if (this.locked) throw new ServerError(ADMISSION_UNAVAILABLE_MATCHMAKE_CODE, 'admission-unavailable');
@@ -144,7 +144,7 @@ export class ReactorRescueRoom extends Room<{ state: SynchronizedRoomState }> {
 
   onJoin(client: Client, options: unknown) {
     // The lobby may launch or expire while a reservation is outstanding.
-    this.#expireDisconnectedSeats();
+    this.expireDisconnectedSeats();
     this.#checkLobbyAdmission();
     if (this.#disconnectedSeats.has(client.sessionId)) {
       throw new ServerError(ADMISSION_UNAVAILABLE_MATCHMAKE_CODE, 'admission-unavailable');
@@ -185,7 +185,7 @@ export class ReactorRescueRoom extends Room<{ state: SynchronizedRoomState }> {
       return;
     }
     this.#disconnectedSeats.set(sessionId, { deadline, reservation });
-    void reservation.catch(() => this.#expireDisconnectedSeats());
+    void reservation.catch(() => this.expireDisconnectedSeats());
     this.autoDispose = false;
   }
 
@@ -208,7 +208,7 @@ export class ReactorRescueRoom extends Room<{ state: SynchronizedRoomState }> {
     const seatId = this.#seatsBySession.get(client.sessionId);
     const seat = seatId === undefined ? undefined : this.state.crew.get(seatId);
     if (!hold || performance.now() >= hold.deadline || !seat || seat.connected || seat.isBot) {
-      this.#expireDisconnectedSeats();
+      this.expireDisconnectedSeats();
       throw new ServerError(CloseCode.FAILED_TO_RECONNECT, 'reconnection-unavailable');
     }
     this.#disconnectedSeats.delete(client.sessionId);
@@ -227,7 +227,7 @@ export class ReactorRescueRoom extends Room<{ state: SynchronizedRoomState }> {
     }
   }
 
-  #expireDisconnectedSeats() {
+  expireDisconnectedSeats() {
     const now = performance.now();
     for (const [sessionId, { deadline, reservation }] of this.#disconnectedSeats) {
       if (now < deadline) continue;
@@ -255,7 +255,7 @@ export class ReactorRescueRoom extends Room<{ state: SynchronizedRoomState }> {
     }
     if (scope !== 'lobby') return;
 
-    this.#expireDisconnectedSeats();
+    this.expireDisconnectedSeats();
     const code = await this.#applyLobbyAction(client, message);
     const acknowledgement: ActionAcknowledgement = code
       ? { scope: 'lobby', requestId, result: 'rejected', code }

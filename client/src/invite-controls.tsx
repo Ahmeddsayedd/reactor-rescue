@@ -43,11 +43,12 @@ export function InviteControls({ page }: { page: URL }) {
   }, [connection]);
 
   useLayoutEffect(() => {
-    if (previousScreen.current === screen) return;
+    const from = previousScreen.current;
+    if (from === screen) return;
     previousScreen.current = screen;
     if (screen !== 'leaving') {
       window.scrollTo(0, 0);
-      const restoredControl = restored && document.querySelector<HTMLElement>(
+      const restoredControl = restored && (from === 'entry' || from === 'reconnecting') && document.querySelector<HTMLElement>(
         ':is(.dashboard-actions, .lobby-preparation, .results-replay) button:not([aria-disabled="true"]):not(:disabled)',
       );
       (restoredControl || document.getElementById(focusId))?.focus();

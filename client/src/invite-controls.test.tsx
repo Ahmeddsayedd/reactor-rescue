@@ -287,12 +287,12 @@ it('describes all specialties and marks the local selection and unavailable role
   expect(markup).toContain('Power routing restores 20 energy.');
   expect(markup).toContain('System repair restores 14 integrity.');
   expect(markup).toContain('10 ticks to confirm your coordinated repair requests and 9 to confirm emergency shutdown requests.');
-  expect(markup).toMatch(/aria-labelledby="specialty-engineer"[^>]*aria-pressed="true"[^>]*aria-disabled="true"/);
-  expect(markup).toContain('id="availability-engineer">Your specialty');
-  expect(markup).toMatch(/aria-labelledby="specialty-operator"[^>]*aria-pressed="false"[^>]*aria-disabled="true"/);
-  expect(markup).toContain('id="availability-operator">Taken by Alex');
-  expect(markup).toMatch(/aria-labelledby="specialty-technician"[^>]*aria-pressed="false">/);
-  expect(markup).toContain('id="availability-technician">Available');
+  expect(markup).toMatch(/class="lobby-role-choice" aria-pressed="true" aria-disabled="true"><strong>Engineer<\/strong>/);
+  expect(markup).toContain('class="lobby-role-availability">Your specialty');
+  expect(markup).toMatch(/class="lobby-role-choice" aria-pressed="false" aria-disabled="true"><strong>Operator<\/strong>/);
+  expect(markup).toContain('class="lobby-role-availability">Taken by Alex');
+  expect(markup).toMatch(/class="lobby-role-choice" aria-pressed="false"><strong>Technician<\/strong>/);
+  expect(markup).toContain('class="lobby-role-availability">Available');
 });
 
 it('reflects synchronized bot ownership, readiness and a successful host launch', async () => {
@@ -332,7 +332,7 @@ it('reflects synchronized bot ownership, readiness and a successful host launch'
       expect(hostView).toContain('aria-label="Remove Bot 3"');
       expect(hostView).toMatch(/aria-disabled="true">Add bot<\/button>/);
       expect(guestView).toContain('3 of 3 seats occupied');
-      expect(guestView).toContain('id="availability-engineer">Taken by Bot 3');
+      expect(guestView).toMatch(/<strong>Engineer<\/strong><span class="lobby-role-bonus">[^<]+<\/span><span class="lobby-role-availability">Taken by Bot 3<\/span>/);
       expect(guestView).not.toContain('aria-label="Remove Bot 3"');
       expect(guestView).not.toContain('>Add bot</button>');
       expect(guestView).not.toContain('>Start round</button>');

@@ -1,6 +1,8 @@
 import { expect, test, type Page } from '@playwright/test';
+import { origin } from './origin.ts';
 
 const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true });
+const specialty = (page: Page, role: string) => page.getByRole('button', { name: new RegExp(`^${role} `) });
 const region = (page: Page, name: string) => page.getByRole('region', { name, exact: true });
 const clock = (page: Page) => page.getByRole('timer').locator('strong');
 const secondsRemaining = async (page: Page) => {
@@ -12,12 +14,6 @@ const seat = (page: Page, name: string) => roster(page).getByRole('listitem').fi
 const objective = (page: Page) => region(page, 'Mandatory coordinated repair');
 const feedback = (page: Page) => region(page, 'Reactor controls').locator('p.dashboard-action-feedback');
 const assist = 'Assist coordinated repair';
-
-function origin() {
-  const url = process.env.REACTOR_BROWSER_ORIGIN;
-  if (!url || !/^http:\/\/127\.0\.0\.1:\d+$/.test(url)) throw new Error('Expected the loopback test server');
-  return url;
-}
 
 async function createRoom(host: Page, seats = '2') {
   await host.goto(origin());
@@ -44,8 +40,8 @@ async function joinRoom(guest: Page, room: { code: string; invite: string }, byI
 }
 
 async function ready(page: Page, role: string) {
-  await button(page, role).click();
-  await expect(button(page, role)).toHaveAttribute('aria-pressed', 'true');
+  await specialty(page, role).click();
+  await expect(specialty(page, role)).toHaveAttribute('aria-pressed', 'true');
   await button(page, 'Ready').click();
   await expect(button(page, 'Ready')).toHaveAttribute('aria-pressed', 'true');
 }
@@ -97,7 +93,7 @@ test('two humans stabilize the reactor, share results, replay and lose to meltdo
     await expect(button(host, 'Start round')).toBeDisabled();
     await expect(button(guest, 'Start round')).toHaveCount(0);
     await ready(host, 'Engineer');
-    await expect(button(guest, 'Engineer')).toBeDisabled();
+    await expect(specialty(guest, 'Engineer')).toBeDisabled();
     await expect(button(host, 'Start round')).toBeDisabled();
     await ready(guest, 'Operator');
     await expect(seat(host, 'Player 2')).toContainText('Operator');
@@ -219,11 +215,14 @@ test('an invited guest loses gameplay access when its disconnected seat expires'
     await expect(button(guest, 'Cool reactor')).toHaveCount(0);
     await expect(roster(host).getByText('Server-controlled', { exact: true })).toBeVisible({ timeout: 36_000 });
     await guest.goto(room.invite);
-    await expect(guest.getByText('Session unavailable', { exact: true })).toBeVisible();
+    await expect(guest.locator('[data-connection="unavailable"][role="status"][aria-atomic="true"]'))
+      .toContainText('Session unavailable');
     await expect(guest.getByText(/reservation or recovery credential may have expired/)).toBeVisible();
     await expect(region(guest, 'Reactor controls')).toHaveCount(0);
     await expect(button(guest, 'Join room')).toHaveCount(0);
-    await button(guest, 'Return to room entry').click();
+    await expect(button(guest, 'Return to room entry')).toBeFocused();
+    await guest.keyboard.press('Enter');
+    await expect(guest.getByRole('heading', { name: 'Create room' })).toBeFocused();
     await expect(button(guest, 'Create room')).toBeVisible();
     await guest.reload();
     await expect(guest.getByRole('heading', { name: 'Join invited room' })).toBeVisible();

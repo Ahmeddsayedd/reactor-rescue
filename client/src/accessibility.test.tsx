@@ -22,7 +22,7 @@ it('keeps unavailable buttons focusable and suppresses their default action and 
   expect(onClick).toHaveBeenCalledOnce();
 });
 
-it('announces new incidents and requests from other seats once by event sequence', () => {
+it('announces new incidents, incoming requests and repair completion once by event sequence', () => {
   const state = new SynchronizedRoomState({ phase: 'active', roundId: 'live-round' });
   state.crew.set('alex', new CrewSeatState({ displayName: 'Alex' }));
   state.reactorEvents.push(
@@ -32,18 +32,20 @@ it('announces new incidents and requests from other seats once by event sequence
     new ReactorEventState({ sequence: 3, kind: 'request-opened', requestType: 'coordinated-repair', requestingSeatId: 'alex' }),
     new ReactorEventState({ sequence: 4, kind: 'request-opened', requestType: 'emergency-shutdown', requestingSeatId: 'local' }),
     new ReactorEventState({ sequence: 5, kind: 'critical-exposure-started' }),
+    new ReactorEventState({ sequence: 6, kind: 'request-completed', requestType: 'coordinated-repair' }),
   );
   const snapshot = () => ({ ...state.toJSON(), orderedSeatIds: ['alex'] });
   const messages = newRoomMessages(snapshot(), 1, 'local');
-  expect(messages.map(({ id }) => id)).toEqual(['live-round-2', 'live-round-3', 'live-round-5']);
+  expect(messages.map(({ id }) => id)).toEqual(['live-round-2', 'live-round-3', 'live-round-5', 'live-round-6']);
   expect(messages.map(({ text }) => text)).toEqual([
     'Incident. Cooling malfunction. Adds 1 extra heat per tick.',
     'Coordinated repair requested by Alex. A different crew seat can confirm.',
     'Critical heat. The reactor is taking integrity damage.',
+    'Coordinated repair complete. The mandatory objective is fulfilled.',
   ]);
   state.elapsedTicks++;
   state.temperature++;
-  expect(newRoomMessages(snapshot(), 5, 'local')).toEqual([]);
+  expect(newRoomMessages(snapshot(), 6, 'local')).toEqual([]);
   expect(renderToStaticMarkup(<RoomAnnouncements room={snapshot()} />)).toContain('role="status" aria-atomic="true"');
 });
 

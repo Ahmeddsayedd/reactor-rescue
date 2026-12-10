@@ -15,6 +15,9 @@ export function newRoomMessages(room: RoomSnapshot, afterSequence: number, local
     if (event.kind === 'critical-exposure-started') {
       messages.set(event.sequence, 'Critical heat. The reactor is taking integrity damage.');
     }
+    if (event.kind === 'request-completed' && event.requestType === 'coordinated-repair') {
+      messages.set(event.sequence, 'Coordinated repair complete. The mandatory objective is fulfilled.');
+    }
     if (event.kind === 'request-opened' && event.requestType && event.requestingSeatId !== localSeatId) {
       const requester = event.requestingSeatId && room.crew[event.requestingSeatId]?.displayName;
       const name = event.requestType === 'coordinated-repair' ? 'Coordinated repair requested' : 'Emergency shutdown armed';

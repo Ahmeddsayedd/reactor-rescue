@@ -55,6 +55,8 @@ export class ReactorRescueRoom extends Room<{ state: SynchronizedRoomState }> {
   #simulation?: ReturnType<typeof initializeReactorSimulation>;
   #roundCrew: RoundSummary['crew'] = [];
   #roundSummary?: RoundSummary;
+  #disposing = false;
+  #disconnecting?: Promise<void>;
 
   constructor(roomCodes: RoomCodes, trafficNow = () => performance.now()) {
     super();
@@ -100,10 +102,9 @@ export class ReactorRescueRoom extends Room<{ state: SynchronizedRoomState }> {
   }
 
   expireLobbyIfDue() {
+    if (this.#disposing) return false;
     this.expireDisconnectedSeats();
     if (!this.#code || !this.#isLobbyExpired()) return false;
-    // Close admission and retire the code before asynchronous Colyseus disposal.
-    this.#releaseRoomCode();
     void this.disconnect();
     return true;
   }
@@ -129,7 +130,7 @@ export class ReactorRescueRoom extends Room<{ state: SynchronizedRoomState }> {
 
   onBeforePatch() {
     this.expireLobbyIfDue();
-    this.state.lobbyReady = this.isLobbyReady();
+    if (!this.#disposing) this.state.lobbyReady = this.isLobbyReady();
   }
 
   isHost(client: Client) {
@@ -138,7 +139,7 @@ export class ReactorRescueRoom extends Room<{ state: SynchronizedRoomState }> {
   }
 
   #connectedHumanSeatId(client: Client) {
-    if (!this.#actionGenerations.has(client)) return;
+    if (this.#disposing || !this.#actionGenerations.has(client)) return;
     const seatId = this.#seatsBySession.get(client.sessionId);
     const seat = seatId && this.state.crew.get(seatId);
     return seat && seat.connected && !seat.isBot ? seatId : undefined;
@@ -218,6 +219,7 @@ export class ReactorRescueRoom extends Room<{ state: SynchronizedRoomState }> {
   }
 
   override hasReservedSeat(sessionId: string, token?: string) {
+    if (this.#disposing) return false;
     if (token) {
       const hold = this.#disconnectedSeats.get(sessionId);
       if (!hold || performance.now() >= hold.deadline) return false;
@@ -235,7 +237,7 @@ export class ReactorRescueRoom extends Room<{ state: SynchronizedRoomState }> {
     const hold = this.#disconnectedSeats.get(client.sessionId);
     const seatId = this.#seatsBySession.get(client.sessionId);
     const seat = seatId === undefined ? undefined : this.state.crew.get(seatId);
-    if (!hold || performance.now() >= hold.deadline || !seat || seat.connected || seat.isBot) {
+    if (this.#disposing || !hold || performance.now() >= hold.deadline || !seat || seat.connected || seat.isBot) {
       this.expireDisconnectedSeats();
       throw new ServerError(CloseCode.FAILED_TO_RECONNECT, 'reconnection-unavailable');
     }
@@ -270,13 +272,12 @@ export class ReactorRescueRoom extends Room<{ state: SynchronizedRoomState }> {
     if (this.state.phase === 'lobby') {
       this.#lobbyDeadline = departedAt + LOBBY_EXPIRATION_MS;
     } else {
-      this.#stopRoundTimer();
-      this.#releaseRoomCode();
       void this.disconnect();
     }
   }
 
   expireDisconnectedSeats() {
+    if (this.#disposing) return;
     const now = performance.now();
     for (const [sessionId, { deadline, reservation }] of this.#disconnectedSeats) {
       if (now < deadline) continue;
@@ -285,11 +286,11 @@ export class ReactorRescueRoom extends Room<{ state: SynchronizedRoomState }> {
       const seatId = this.#seatsBySession.get(sessionId);
       if (seatId) this.#releaseHumanSeat(sessionId, seatId, deadline);
     }
-    if (this.state.phase !== 'lobby' && this.#disconnectedSeats.size === 0) this.autoDispose = true;
+    if (!this.#disposing && this.state.phase !== 'lobby' && this.#disconnectedSeats.size === 0) this.autoDispose = true;
   }
 
   async #handleAction(client: Client, message: unknown) {
-    if (client.state !== ClientState.JOINED || !this.#actionGenerations.has(client)) return;
+    if (this.#disposing || client.state !== ClientState.JOINED || !this.#actionGenerations.has(client)) return;
     const traffic = this.#actionTraffic.get(client.sessionId);
     if (!traffic || traffic.closing) return;
     const now = this.#trafficNow();
@@ -327,7 +328,7 @@ export class ReactorRescueRoom extends Room<{ state: SynchronizedRoomState }> {
     try {
       this.expireDisconnectedSeats();
       const code = await this.#applyLobbyAction(client, message);
-      if (traffic.closing || !this.#actionGenerations.has(client)) return;
+      if (this.#disposing || traffic.closing || !this.#actionGenerations.has(client)) return;
       const acknowledgement: ActionAcknowledgement = code
         ? { ...identity, result: 'rejected', code }
         : { ...identity, result: 'accepted' };
@@ -553,7 +554,7 @@ export class ReactorRescueRoom extends Room<{ state: SynchronizedRoomState }> {
   }
 
   #advanceRound(roundId: string) {
-    if (roundId !== this.state.roundId) return;
+    if (this.#disposing || roundId !== this.state.roundId) return;
     this.expireDisconnectedSeats();
     const simulation = this.#simulation;
     if (!simulation || !this.#roundTimer || this.state.phase !== 'active') {
@@ -650,16 +651,29 @@ export class ReactorRescueRoom extends Room<{ state: SynchronizedRoomState }> {
     this.#code = undefined;
   }
 
-  onDispose() {
+  #beginDisposal() {
+    this.#disposing = true;
     this.#stopRoundTimer();
+    this.#lobbyDeadline = undefined;
+    this.#releaseRoomCode();
+  }
+
+  override disconnect(closeCode?: number): Promise<void> {
+    if (this.#disconnecting) return this.#disconnecting;
+    if (this.#disposing) return Promise.resolve();
+    this.#beginDisposal();
+    return this.#disconnecting = super.disconnect(closeCode);
+  }
+
+  onDispose() {
+    this.#beginDisposal();
     this.#simulation = undefined;
     this.#roundCrew = [];
     this.#roundSummary = undefined;
     this.#seatsBySession.clear();
     this.#actionGenerations.clear();
     this.#actionTraffic.clear();
+    for (const { reservation } of this.#disconnectedSeats.values()) reservation.reject(false);
     this.#disconnectedSeats.clear();
-    this.#lobbyDeadline = undefined;
-    this.#releaseRoomCode();
   }
 }

@@ -1,9 +1,15 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
+import { request, type ClientRequest } from 'node:http';
 import { fileURLToPath } from 'node:url';
-import { Room } from '@colyseus/core';
+import { CloseCode, matchMaker, Room } from '@colyseus/core';
+import { Client } from '@colyseus/sdk';
 import { expect, it, vi } from 'vitest';
+import {
+  ACTION_GENERATION_MESSAGE, MULTIPLAYER_PROTOCOL_VERSION, REACTOR_RESCUE_ROOM,
+} from '../../shared/src/multiplayer.ts';
 import { startMultiplayerHarness } from '../test/multiplayer-harness.ts';
+import { createMultiplayerServer } from './http.ts';
 
 const entry = fileURLToPath(new URL('./index.ts', import.meta.url));
 
@@ -63,6 +69,83 @@ it('stops admissions immediately, then drains active rooms, clients and timers o
   }
 });
 
+it('cancels incomplete admissions, drains a publishing room, and closes unattached WebSockets', async () => {
+  const server = createMultiplayerServer();
+  const creating = Promise.withResolvers<void>();
+  const finishCreation = Promise.withResolvers<void>();
+  let partial: ClientRequest | undefined;
+  let socket: WebSocket | undefined;
+  const publishedRooms: Room[] = [];
+  let disposals = 0;
+  class PublishingRoom extends Room {
+    async onCreate() {
+      publishedRooms.push(this);
+      this.clock.setInterval(() => {}, 1_000);
+      creating.resolve();
+      await finishCreation.promise;
+    }
+
+    onDispose() {
+      disposals++;
+    }
+  }
+  server.gameServer.define('publishing', PublishingRoom);
+  try {
+    await server.listen(0, '127.0.0.1');
+    const address = server.httpServer.address();
+    if (!address || typeof address === 'string') throw new Error('Expected the server listener');
+    const origin = `http://127.0.0.1:${address.port}`;
+    const requestReceived = once(server.httpServer, 'request');
+    const partialReply = Promise.withResolvers<number | undefined>();
+    partial = request(`${origin}/matchmake/create/${REACTOR_RESCUE_ROOM}`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json', 'Content-Length': '32' },
+    }, (response) => {
+      response.resume();
+      partialReply.resolve(response.statusCode);
+    });
+    partial.on('error', partialReply.reject);
+    partial.write('{');
+    await requestReceived;
+
+    const publishing = fetch(`${origin}/matchmake/create/publishing`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}',
+    });
+    await creating.promise;
+
+    const unattached = new WebSocket(origin.replace('http:', 'ws:'));
+    socket = unattached;
+    const socketClosed = new Promise<number>((resolve) => {
+      unattached.addEventListener('close', (event) => resolve(event.code), { once: true });
+    });
+    await new Promise<void>((resolve, reject) => {
+      unattached.addEventListener('open', () => resolve(), { once: true });
+      unattached.addEventListener('error', () => reject(new Error('WebSocket upgrade failed')), { once: true });
+    });
+    const before = server.stop();
+    expect(server.stop()).toBe(before);
+    await expect(partialReply.promise).resolves.toBe(503);
+    expect(disposals).toBe(0);
+    finishCreation.resolve();
+    const rejected = await publishing;
+    expect(rejected.status).toBe(503);
+    await expect(rejected.json()).resolves.toMatchObject({ error: 'admission-unavailable' });
+    await before;
+    await expect(socketClosed).resolves.toBe(CloseCode.SERVER_SHUTDOWN);
+    expect(server.httpServer.listening).toBe(false);
+    expect(disposals).toBe(1);
+    expect(publishedRooms).toHaveLength(1);
+    expect(publishedRooms[0]?.clock.delayed).toHaveLength(0);
+    expect(publishedRooms[0]?.clock.running).toBe(false);
+    expect(await matchMaker.query({ name: 'publishing' })).toEqual([]);
+  } finally {
+    finishCreation.resolve();
+    partial?.destroy();
+    socket?.close();
+    await server.stop();
+    server.gameServer.removeRoomType('publishing');
+  }
+}, 8_000);
+
 it.each(['SIGINT', 'SIGTERM'] as const)('the server entry point shuts down cleanly on %s', async (signal) => {
   const windows = process.platform === 'win32';
   // Windows child.kill() terminates forcibly. Deliver the same Node signal
@@ -88,11 +171,23 @@ it.each(['SIGINT', 'SIGTERM'] as const)('the server entry point shuts down clean
     const health = await fetch(url, { signal: AbortSignal.timeout(1_000) });
     expect(health.status).toBe(200);
     await health.text();
+    const room = await new Client(`http://127.0.0.1:${port}`).create(REACTOR_RESCUE_ROOM, {
+      protocolVersion: MULTIPLAYER_PROTOCOL_VERSION,
+    });
+    room.reconnection.enabled = false;
+    room.onMessage(ACTION_GENERATION_MESSAGE, () => {});
+    await vi.waitFor(() => expect(room.state?.roomCode).toEqual(expect.any(String)));
+    const credential = room.reconnectionToken.split(':')[1]!;
+    expect(credential).toHaveLength(36);
+    const socketClosed = new Promise<number>((resolve) => room.onLeave(resolve));
 
     if (windows) child.send(signal);
     else expect(child.kill(signal)).toBe(true);
     await vi.waitFor(() => expect(child.exitCode).toBe(0), { timeout: 3_000 });
     await expect(exited).resolves.toEqual([0, null]);
+    await expect(socketClosed).resolves.toBe(CloseCode.SERVER_SHUTDOWN);
+    expect(output).toContain('HTTP and Colyseus shut down');
+    expect(output.includes(credential) || output.includes(room.sessionId)).toBe(false);
     await expect(fetch(url, { signal: AbortSignal.timeout(1_000) })).rejects.toThrow();
   } finally {
     if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');

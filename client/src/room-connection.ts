@@ -3,9 +3,9 @@ import { useSyncExternalStore } from 'react';
 import type { SynchronizedRoomState } from '../../server/src/room-state.ts';
 import { DEFAULT_HTTP_PORT } from '../../shared/src/health.ts';
 import {
-  ACTION_ACKNOWLEDGEMENT_MESSAGE, ACTION_MESSAGE, MULTIPLAYER_PROTOCOL_VERSION, REACTOR_RESCUE_ROOM,
+  ACTION_ACKNOWLEDGEMENT_MESSAGE, ACTION_GENERATION_MESSAGE, ACTION_MESSAGE, MULTIPLAYER_PROTOCOL_VERSION, REACTOR_RESCUE_ROOM,
   YOUR_SEAT_MESSAGE,
-  type ActionAcknowledgement, type ActionRequest, type ConnectionErrorCode, type CrewSize,
+  type ActionAcknowledgement, type ActionRequest, type ConnectionErrorCode, type CrewSize, type HumanActionRequest,
 } from '../../shared/src/multiplayer.ts';
 import { ROOM_CODE_PATH } from '../../shared/src/room-code.ts';
 import { classifyConnectionCode, ConnectionFailure, connectionProblem, describeConnectionFailure } from './connection-errors.ts';
@@ -30,6 +30,7 @@ type ConnectionSnapshot =
     readonly seatId?: string;
     readonly state: RoomSnapshot | undefined;
     readonly restored?: true;
+    readonly actionGeneration?: string;
     readonly lastActionAcknowledgement?: Readonly<ActionAcknowledgement>;
     readonly error?: string;
     readonly errorCode?: ConnectionErrorCode;
@@ -78,7 +79,12 @@ export function createRoomConnection(
 ) {
   const listeners = new Set<() => void>();
   let snapshot: ConnectionSnapshot = idle;
-  let active: { room: Room<unknown, SynchronizedRoomState>; recovering: boolean; detach: () => void } | undefined;
+  let active: {
+    room: Room<unknown, SynchronizedRoomState>;
+    recovering: boolean;
+    lastRoundRequest?: Extract<ActionRequest, { scope: 'round' }>;
+    detach: () => void;
+  } | undefined;
   let pending: { key: string; result: Promise<boolean>; abort: AbortController } | undefined;
   let leaving: Promise<void> | undefined;
   let navigating = false;
@@ -94,14 +100,18 @@ export function createRoomConnection(
   function attach(room: Room<unknown, SynchronizedRoomState>, restoring: boolean) {
     let recoveredState: RoomSnapshot | undefined;
     let recoveredSeatId: string | undefined;
+    let actionGeneration: string | undefined;
     let reservationRejected = false;
     function finishRecovery() {
-      if (!active || active.room !== room || !recoveredState || !recoveredSeatId) return;
+      if (!active || active.room !== room || !recoveredState || !recoveredSeatId || !actionGeneration) return;
       const seat = recoveredState.crew[recoveredSeatId];
       if (!room.connection.isOpen || !seat?.connected || seat.isBot) return;
       active.recovering = false;
       reservationRejected = false;
-      publish({ status: 'connected', roomId: room.roomId, seatId: recoveredSeatId, state: recoveredState, restored: true });
+      publish({
+        status: 'connected', roomId: room.roomId, seatId: recoveredSeatId, state: recoveredState,
+        restored: true, actionGeneration,
+      });
     }
 
     const onState = (state: SynchronizedRoomState) => {
@@ -110,12 +120,22 @@ export function createRoomConnection(
         recoveredState = roomSnapshot(state);
         finishRecovery();
       } else if (snapshot.status === 'connected') {
-        publish({ ...snapshot, state: roomSnapshot(state) });
+        const nextState = roomSnapshot(state);
+        const obsolete = nextState.phase !== 'active' || nextState.roundId !== snapshot.state?.roundId;
+        if (obsolete) active.lastRoundRequest = undefined;
+        publish({
+          ...snapshot,
+          state: nextState,
+          lastActionAcknowledgement: obsolete && snapshot.lastActionAcknowledgement?.scope === 'round'
+            ? undefined : snapshot.lastActionAcknowledgement,
+        });
       }
     };
     const onDrop = () => {
       if (active?.room !== room) return;
       active.recovering = true;
+      active.lastRoundRequest = undefined;
+      actionGeneration = undefined;
       recoveredState = undefined;
       recoveredSeatId = undefined;
       if (snapshot.status === 'connected') {
@@ -145,8 +165,17 @@ export function createRoomConnection(
     };
     const removeAcknowledgement = room.onMessage<ActionAcknowledgement>(ACTION_ACKNOWLEDGEMENT_MESSAGE, (acknowledgement) => {
       if (active?.room === room && snapshot.status === 'connected') {
+        const request = active.lastRoundRequest;
+        if (acknowledgement.scope === 'round'
+          && (request?.requestId !== acknowledgement.requestId || request.roundId !== acknowledgement.roundId)) return;
         publish({ ...snapshot, lastActionAcknowledgement: acknowledgement });
       }
+    });
+    const removeActionGeneration = room.onMessage<string>(ACTION_GENERATION_MESSAGE, (generation) => {
+      if (active?.room !== room) return;
+      actionGeneration = generation;
+      if (active.recovering) finishRecovery();
+      else if (snapshot.status === 'connected') publish({ ...snapshot, actionGeneration });
     });
     const removeSeatIdentity = room.onMessage<string>(YOUR_SEAT_MESSAGE, (seatId) => {
       if (active?.room !== room) return;
@@ -159,6 +188,7 @@ export function createRoomConnection(
     });
     active = { room, recovering: restoring, detach: () => {
       removeAcknowledgement();
+      removeActionGeneration();
       removeSeatIdentity();
       room.onStateChange.remove(onState);
       room.onError.remove(onError);
@@ -294,8 +324,15 @@ export function createRoomConnection(
   }
 
   function sendAction(request: ActionRequest) {
-    if (!active?.room.connection.isOpen || active.recovering) return false;
-    active.room.send(ACTION_MESSAGE, request);
+    if (!active?.room.connection.isOpen || active.recovering || snapshot.status !== 'connected') return false;
+    let action: HumanActionRequest;
+    if (request.scope === 'round') {
+      const { actionGeneration, state } = snapshot;
+      if (!actionGeneration || state?.phase !== 'active' || state.roundId !== request.roundId) return false;
+      action = { ...request, actionGeneration };
+      active.lastRoundRequest = request;
+    } else action = request;
+    active.room.send(ACTION_MESSAGE, action);
     return true;
   }
 

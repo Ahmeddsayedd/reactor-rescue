@@ -1,9 +1,16 @@
 import type { Room as ServerRoom } from '@colyseus/core';
 import { Client, type Room } from '@colyseus/sdk';
-import { MULTIPLAYER_PROTOCOL_VERSION } from '../../shared/src/multiplayer.ts';
+import { ACTION_GENERATION_MESSAGE, ACTION_MESSAGE, MULTIPLAYER_PROTOCOL_VERSION } from '../../shared/src/multiplayer.ts';
 import { createMultiplayerServer } from '../src/http.ts';
 
 let serverActive = false;
+const actionGenerations = new WeakMap<object, string>();
+
+export function sendGameplayAction<State, Action extends { scope?: string }>(room: Room<unknown, State>, action: Action) {
+  room.send(ACTION_MESSAGE, action.scope === 'round'
+    ? { actionGeneration: actionGenerations.get(room), ...action }
+    : action);
+}
 
 export async function startMultiplayerHarness(roomTypes: Record<string, new () => ServerRoom>) {
   if (serverActive) throw new Error('Close the active multiplayer harness before starting another in this worker');
@@ -44,6 +51,7 @@ export async function startMultiplayerHarness(roomTypes: Record<string, new () =
     async function connect<State>(join: (client: Client) => Promise<Room<unknown, State>>) {
       if (closing) throw new Error('The multiplayer harness is closing');
       const room = await join(new Client(origin));
+      room.onMessage<string>(ACTION_GENERATION_MESSAGE, (generation) => actionGenerations.set(room, generation));
       if (closing) {
         await room.leave();
         throw new Error('The multiplayer harness closed during connection');

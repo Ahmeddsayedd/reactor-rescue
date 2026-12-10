@@ -5,8 +5,9 @@ export const DEFAULT_CREW_SIZE: CrewSize = 4;
 export const ACTION_MESSAGE = 'action';
 export const ACTION_ACKNOWLEDGEMENT_MESSAGE = 'action-acknowledgement';
 export const YOUR_SEAT_MESSAGE = 'your-seat';
+export const ACTION_GENERATION_MESSAGE = 'action-generation';
 export const REACTOR_RESCUE_ROOM = 'reactor-rescue';
-export const MULTIPLAYER_PROTOCOL_VERSION = 10;
+export const MULTIPLAYER_PROTOCOL_VERSION = 11;
 export const DISCONNECTED_SEAT_GRACE_MS = 30_000;
 export const RECONNECT_SUBPROTOCOL = 'reactor-rescue.reconnect';
 export type BotSeatOrigin = 'lobby' | 'launch-fill' | 'takeover';
@@ -59,10 +60,14 @@ export type RoundIntent =
 type LobbyRequestIdentity = { scope: 'lobby'; requestId: ActionRequestId };
 type RoundRequestIdentity = { scope: 'round'; requestId: ActionRequestId; roundId: RoundId };
 
-/** Wire data is untrusted. The server resolves the actor and validates every intent. */
+/** Intent submitted by the browser or constructed by the bot scheduler. */
 export type ActionRequest =
   | (LobbyRequestIdentity & { intent: LobbyIntent })
   | (RoundRequestIdentity & { intent: RoundIntent });
+
+/** The browser binds each round intent to its current server-issued connection generation. */
+export type HumanActionRequest = Extract<ActionRequest, { scope: 'lobby' }>
+  | (Extract<ActionRequest, { scope: 'round' }> & { actionGeneration: string });
 
 export const ACTION_REJECTION_CODES = [
   'invalid-payload',

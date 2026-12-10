@@ -8,6 +8,11 @@ import {
 import { dispatchRoundAction } from './round-action-dispatcher.ts';
 import { CrewSeatState, SynchronizedRoomState } from './room-state.ts';
 
+function actionSource(isBot: boolean) {
+  return isBot ? { kind: 'bot', seatId: 'seat' } as const
+    : { kind: 'human', seatId: 'seat', actionGeneration: 'live-generation' } as const;
+}
+
 function fixture(temperature = 80, role: PlayerRole = 'engineer', isBot = true, energy = 6) {
   const state = new SynchronizedRoomState({ phase: 'active', roundId: 'live' });
   const seat = new CrewSeatState({ isBot, connected: !isBot, role });
@@ -63,8 +68,9 @@ it.each([true, false])('dispatches the same Technician repair when isBot is %s',
   simulation.cooldownsBySeat.set('seat', new Map([['route-power', 12]]));
   const action = { scope: 'round', roundId: 'live', requestId: 'action-10', intent: { kind: 'repair' } };
   if (isBot) expect(decide()?.action).toEqual(action);
-  const source = { kind: isBot ? 'bot' : 'human', seatId: 'seat' } as const;
-  expect(dispatchRoundAction(state, source, action, simulation.acknowledgementsBySeat, {
+  const source = actionSource(isBot);
+  const payload = source.kind === 'human' ? { ...action, actionGeneration: source.actionGeneration } : action;
+  expect(dispatchRoundAction(state, source, payload, simulation.acknowledgementsBySeat, {
     repair: ({ seatId, role }) => repairReactor(simulation, seatId, role),
   })).toBeUndefined();
   expect(simulation.readings).toMatchObject({ integrity: 89, energy: 0 });
@@ -173,11 +179,14 @@ it.each([true, false])('opens and completes both objectives with a human and bot
   state.crew.set('human', new CrewSeatState({ connected: true, role: botOpens ? 'engineer' : 'commander' }));
   simulation.cooperation.complete = false;
   const bot = { kind: 'bot', seatId: 'seat' } as const;
-  const human = { kind: 'human', seatId: 'human' } as const;
+  const human = { kind: 'human', seatId: 'human', actionGeneration: 'live-generation' } as const;
   const opener = botOpens ? bot : human;
   const confirmer = botOpens ? human : bot;
   const dispatch = (source: typeof bot | typeof human, requestId: string, intent: RoundIntent) =>
-    dispatchRoundAction(state, source, { scope: 'round', roundId: 'live', requestId, intent }, simulation.acknowledgementsBySeat, {
+    dispatchRoundAction(state, source, {
+      scope: 'round', roundId: 'live', requestId, intent,
+      ...(source.kind === 'human' ? { actionGeneration: source.actionGeneration } : {}),
+    }, simulation.acknowledgementsBySeat, {
       'request-coordinated-repair': ({ seatId, role }) => requestCoordinatedRepair(simulation, seatId, role, 'repair'),
       'confirm-coordinated-repair': ({ seatId, action }) => action.intent.kind === 'confirm-coordinated-repair'
         ? confirmCoordinatedRepair(simulation, seatId, action.intent.cooperationRequestId) : 'invalid-payload',
@@ -250,9 +259,10 @@ it.each([
   expect(decision).toMatchObject({ expectedTemperatureReduction: reduction });
   if (!decision) throw new Error('Expected cooling decision');
   for (const { state, simulation, seat } of [human, bot]) {
-    const source = { kind: seat.isBot ? 'bot' : 'human', seatId: 'seat' } as const;
+    const source = actionSource(seat.isBot);
     const dispatch = (action = decision.action) =>
-      dispatchRoundAction(state, source, action, simulation.acknowledgementsBySeat, {
+      dispatchRoundAction(state, source, source.kind === 'human' ? { ...action, actionGeneration: source.actionGeneration } : action,
+        simulation.acknowledgementsBySeat, {
         cool: ({ seatId, role }) => coolReactor(simulation, seatId, role),
       });
 
@@ -324,9 +334,11 @@ it.each([
   if (!decision) throw new Error('Expected power routing decision');
 
   for (const { state, simulation, seat } of [human, bot]) {
-    const source = { kind: seat.isBot ? 'bot' : 'human', seatId: 'seat' } as const;
+    const source = actionSource(seat.isBot);
     const dispatch = (requestId: string) => dispatchRoundAction(
-      state, source, { ...decision.action, requestId }, simulation.acknowledgementsBySeat, {
+      state, source, {
+        ...decision.action, requestId, ...(source.kind === 'human' ? { actionGeneration: source.actionGeneration } : {}),
+      }, simulation.acknowledgementsBySeat, {
         'route-power': ({ seatId, role }) => routeReactorPower(simulation, seatId, role),
       },
     );

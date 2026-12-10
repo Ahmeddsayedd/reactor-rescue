@@ -3,7 +3,9 @@ import { hasIdentityClaim, isActionId, isPlayerRole, isRecord } from './action-v
 import type { SynchronizedRoomState } from './room-state.ts';
 
 type RoundAction = Extract<ActionRequest, { scope: 'round' }>;
-export type RoundActionSource = { seatId: string; kind: 'human' | 'bot' };
+export type RoundActionSource = { seatId: string } & (
+  { kind: 'human'; actionGeneration: string } | { kind: 'bot' }
+);
 type ValidatedAction = { seatId: string; role: PlayerRole; action: RoundAction };
 type ActionHandlers = Partial<Record<RoundIntent['kind'], (action: ValidatedAction) => ActionRejectionCode | undefined>>;
 type ActionRecord = { fingerprint: string; rejection: ActionRejectionCode | undefined };
@@ -37,13 +39,13 @@ export function dispatchRoundAction(
   handlers: ActionHandlers = {},
 ): ActionRejectionCode | undefined {
   if (!isRecord(payload) || payload.scope !== 'round') return 'invalid-payload';
-  const { requestId, roundId, intent } = payload;
+  const { requestId, roundId, intent, actionGeneration } = payload;
   if (hasIdentityClaim(payload) || Object.hasOwn(payload, 'role')
     || (isRecord(intent) && (hasIdentityClaim(intent) || Object.hasOwn(intent, 'role')))) {
     return 'identity-claim-not-allowed';
   }
   if (!isActionId(requestId) || !isActionId(roundId) || !isRecord(intent)
-    || !Object.keys(payload).every((key) => ['scope', 'requestId', 'roundId', 'intent'].includes(key))) {
+    || !Object.keys(payload).every((key) => ['scope', 'requestId', 'roundId', 'intent', 'actionGeneration'].includes(key))) {
     return 'invalid-payload';
   }
   const parsedIntent = parseRoundIntent(intent);
@@ -51,12 +53,14 @@ export function dispatchRoundAction(
   if (state.phase !== 'active' || !history) return 'wrong-phase';
   if (!state.roundId || state.roundId !== roundId) return 'wrong-round';
   if (!source) return 'seat-not-eligible';
+  if (source.kind === 'human' && actionGeneration !== source.actionGeneration) return 'seat-not-eligible';
+  if (source.kind === 'bot' && Object.hasOwn(payload, 'actionGeneration')) return 'invalid-payload';
   const seat = state.crew.get(source.seatId);
   if (!seat || (source.kind === 'human' ? !seat.connected || seat.isBot : !seat.isBot)) return 'seat-not-eligible';
   if (!isPlayerRole(seat.role)) return 'role-required';
   const fingerprint = JSON.stringify(parsedIntent);
-  // Seat IDs are server-generated UUIDs. Separate controller histories so a
-  // departed human cannot consume or preempt the takeover bot's request IDs.
+  // Human request history survives a connection change. A takeover bot gets
+  // its own history so the former human's requests cannot block its actions.
   const historyKey = source.kind === 'bot' ? `bot:${source.seatId}` : source.seatId;
   const records = history.get(historyKey) ?? new Map<string, ActionRecord>();
   const previous = records.get(requestId);

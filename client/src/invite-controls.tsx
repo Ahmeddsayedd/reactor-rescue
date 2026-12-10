@@ -87,7 +87,7 @@ export function InviteControls({ page }: { page: URL }) {
       if (state?.phase === 'active') {
         return <div className="active-dashboard">
           <ReactorDashboard room={state} localSeatId={snapshot.seatId}>
-            <ReactorActionControls key={state.roundId} snapshot={snapshot} connection={connection} />
+            <ReactorActionControls key={`${state.roundId}:${snapshot.actionGeneration}`} snapshot={snapshot} connection={connection} />
           </ReactorDashboard>
           {!snapshot.seatId && <p role="status">Connected. Waiting to confirm your seat.</p>}
           {snapshot.error && <p role="alert">{snapshot.error}</p>}

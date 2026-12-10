@@ -1,10 +1,10 @@
 import { CloseCode, matchMaker } from '@colyseus/core';
-import { Client, type Room, type SeatReservation } from '@colyseus/sdk';
+import { Client, Protocol, type Room, type SeatReservation } from '@colyseus/sdk';
 import { WebSocketClient } from '@colyseus/ws-transport';
 import { expect, it, vi } from 'vitest';
 import {
   ACTION_ACKNOWLEDGEMENT_MESSAGE, ACTION_MESSAGE, IDENTITY_CLAIM_MATCHMAKE_CODE,
-  MULTIPLAYER_PROTOCOL_VERSION, REACTOR_RESCUE_ROOM, ROOM_FULL_MATCHMAKE_CODE,
+  MULTIPLAYER_PROTOCOL_VERSION, REACTOR_RESCUE_ROOM, RECONNECT_SUBPROTOCOL, ROOM_FULL_MATCHMAKE_CODE,
   type ActionAcknowledgement, type LobbyIntent,
 } from '../../shared/src/multiplayer.ts';
 import { startMultiplayerHarness, waitForRoomState } from '../test/multiplayer-harness.ts';
@@ -45,6 +45,7 @@ async function lobby(client: CrewClient, intent: LobbyIntent) {
 it.each([
   [CloseCode.ABNORMAL_CLOSURE, true], [CloseCode.GOING_AWAY, true],
   [CloseCode.NO_STATUS_RECEIVED, true], [CloseCode.NORMAL_CLOSURE, true],
+  [CloseCode.MAY_TRY_RECONNECT, true],
   [CloseCode.CONSENTED, false], [CloseCode.SERVER_SHUTDOWN, false],
   [CloseCode.WITH_ERROR, false], [CloseCode.FAILED_TO_RECONNECT, false],
 ] as const)('classifies close code %i as recoverable %s', (code, recoverable) => {
@@ -129,6 +130,7 @@ it('starts abandoned-lobby expiration only after the last human hold ends', asyn
     const host = await harness.createRoom<SynchronizedRoomState>(REACTOR_RESCUE_ROOM);
     const room = productionRoom(host);
     const code = room.state.roomCode;
+    await waitForRoomState(host, (state) => state.crew?.size === 1);
     drop(room, host);
     await vi.waitFor(() => expect(room.state.crew.get(room.state.hostSeatId!)?.connected).toBe(false));
     // Lookup must reconcile both deadlines even without a patch between them.
@@ -144,6 +146,118 @@ it('starts abandoned-lobby expiration only after the last human hold ends', asyn
     await vi.waitFor(() => expect(matchMaker.getLocalRoomById(host.roomId)).toBeUndefined());
     expect(room.clock.running).toBe(false);
     expect(room.clock.delayed).toHaveLength(0);
+  } finally {
+    clock.mockRestore();
+    await harness.close();
+  }
+});
+
+function attemptReconnect(url: URL, credential: string) {
+  const socket = new WebSocket(url, [RECONNECT_SUBPROTOCOL, `${RECONNECT_SUBPROTOCOL}.${credential}`]);
+  socket.binaryType = 'arraybuffer';
+  const joined = new Promise<boolean>((resolve) => {
+    socket.addEventListener('close', () => resolve(false), { once: true });
+    socket.addEventListener('message', ({ data }) => {
+      const code = new Uint8Array(data)[0];
+      if (code === Protocol.JOIN_ROOM) socket.send(Uint8Array.of(Protocol.JOIN_ROOM));
+      if (code === Protocol.ROOM_STATE) resolve(true);
+    });
+  });
+  return { socket, joined };
+}
+
+it('allows exactly one held host reconnect and rejects invalid, cross-room and consumed credentials', async () => {
+  const harness = await startMultiplayerHarness({});
+  try {
+    const host = await harness.createRoom<SynchronizedRoomState>(REACTOR_RESCUE_ROOM);
+    const observer = await harness.joinRoom<SynchronizedRoomState>(host.roomId);
+    const other = await harness.createRoom<SynchronizedRoomState>(REACTOR_RESCUE_ROOM);
+    await waitForRoomState(other, (state) => state.crew?.size === 1);
+    const room = productionRoom(host);
+    const hostSeat = room.state.hostSeatId!;
+    expect(await lobby(host, { kind: 'select-role', role: 'engineer' })).toMatchObject({ result: 'accepted' });
+    const credential = host.reconnectionToken.split(':')[1]!;
+    const url = new URL(host.connection.url!);
+    const wrongRoom = new URL(other.connection.url!);
+    const publicState = JSON.stringify(room.state.toJSON());
+    expect(publicState.includes(credential) || publicState.includes(host.sessionId)).toBe(false);
+    expect(await attemptReconnect(url, credential).joined).toBe(false);
+    await expect(new Client(harness.origin).reconnect(host.reconnectionToken)).rejects.toMatchObject({ code: 403 });
+    expect(room.state.crew.get(hostSeat)?.connected).toBe(true);
+
+    drop(room, host);
+    drop(productionRoom(other), other);
+    await waitForRoomState(observer, (state) => state.crew?.get(hostSeat)?.connected === false);
+    await vi.waitFor(() => expect(productionRoom(other).clients).toHaveLength(0));
+    expect(await attemptReconnect(wrongRoom, credential).joined).toBe(false);
+    expect(await attemptReconnect(url, '00000000-0000-4000-8000-000000000000').joined).toBe(false);
+    const attempts = [attemptReconnect(url, credential), attemptReconnect(url, credential)];
+    try {
+      const results = await Promise.all(attempts.map(({ joined }) => joined));
+      expect(results.filter(Boolean)).toHaveLength(1);
+      expect(attempts[results.indexOf(true)]?.socket.protocol).toBe(RECONNECT_SUBPROTOCOL);
+      const restored = await waitForRoomState(observer, (state) => state.crew?.get(hostSeat)?.connected === true);
+      expect(restored.hostSeatId).toBe(hostSeat);
+      expect(restored.crew.get(hostSeat)?.role).toBe('engineer');
+      expect(restored.crew.size).toBe(2);
+      expect(room.clients).toHaveLength(2);
+      const replacement = room.clients.get(host.sessionId);
+      if (!(replacement instanceof WebSocketClient)) throw new Error('Expected the restored host WebSocket');
+      expect(room.isHost(replacement)).toBe(true);
+      const rotated = replacement.reconnectionToken;
+      expect(rotated === credential).toBe(false);
+      expect(await attemptReconnect(url, credential).joined).toBe(false);
+      replacement.ref.terminate();
+      await waitForRoomState(observer, (state) => state.crew?.get(hostSeat)?.connected === false);
+      expect(await attemptReconnect(url, credential).joined).toBe(false);
+      const next = attemptReconnect(url, rotated);
+      attempts.push(next);
+      expect(await next.joined).toBe(true);
+    } finally {
+      for (const { socket } of attempts) socket.close(CloseCode.CONSENTED);
+    }
+    await waitForRoomState(observer, (state) => state.crew?.size === 1 && state.hostSeatId !== hostSeat);
+  } finally {
+    await harness.close();
+  }
+});
+
+it.each([false, true])('rejects credentials at the deadline and transfers host authority (guest held: %s)', async (holdGuest) => {
+  const harness = await startMultiplayerHarness({});
+  let now = 0;
+  const clock = vi.spyOn(performance, 'now').mockImplementation(() => now);
+  try {
+    const host = await harness.createRoom<SynchronizedRoomState>(REACTOR_RESCUE_ROOM);
+    const guest = await harness.joinRoom<SynchronizedRoomState>(host.roomId);
+    const room = productionRoom(host);
+    const hostSeat = room.state.hostSeatId!;
+    await waitForRoomState(host, (state) => state.crew?.size === 2);
+    const guestSeat = [...room.state.crew.keys()].find((id) => id !== hostSeat);
+    const url = new URL(host.connection.url!);
+    const credential = host.reconnectionToken.split(':')[1]!;
+    drop(room, host);
+    await waitForRoomState(guest, (state) => state.crew?.get(hostSeat)?.connected === false);
+    if (holdGuest) {
+      now = 1;
+      drop(room, guest);
+      await vi.waitFor(() => expect(room.clients).toHaveLength(0));
+    }
+    room.patchRate = null;
+    now = DISCONNECTED_SEAT_GRACE_MS;
+    expect(await attemptReconnect(url, credential).joined).toBe(false);
+    room.onBeforePatch();
+    expect(room.state.crew.has(hostSeat)).toBe(false);
+    expect(room.state.hostSeatId).toBe(holdGuest ? undefined : guestSeat);
+    expect(await attemptReconnect(url, credential).joined).toBe(false);
+    if (holdGuest) {
+      const restored = attemptReconnect(new URL(guest.connection.url!), guest.reconnectionToken.split(':')[1]!);
+      try {
+        expect(await restored.joined).toBe(true);
+        expect(room.state.hostSeatId).toBe(guestSeat);
+      } finally {
+        restored.socket.close(CloseCode.CONSENTED);
+      }
+    }
   } finally {
     clock.mockRestore();
     await harness.close();

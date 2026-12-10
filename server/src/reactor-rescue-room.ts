@@ -27,7 +27,8 @@ export const DISCONNECTED_SEAT_GRACE_MS = 30_000;
 
 export function isRecoverableDisconnect(code: number) {
   return code === CloseCode.NORMAL_CLOSURE || code === CloseCode.GOING_AWAY
-    || code === CloseCode.NO_STATUS_RECEIVED || code === CloseCode.ABNORMAL_CLOSURE;
+    || code === CloseCode.NO_STATUS_RECEIVED || code === CloseCode.ABNORMAL_CLOSURE
+    || code === CloseCode.MAY_TRY_RECONNECT;
 }
 
 function isCrewSize(value: unknown) {
@@ -37,7 +38,10 @@ function isCrewSize(value: unknown) {
 export class ReactorRescueRoom extends Room<{ state: SynchronizedRoomState }> {
   readonly #roomCodes: RoomCodes;
   readonly #seatsBySession = new Map<string, string>();
-  readonly #disconnectedUntil = new Map<string, number>();
+  readonly #disconnectedSeats = new Map<string, {
+    deadline: number;
+    reservation: ReturnType<ReactorRescueRoom['allowReconnection']>;
+  }>();
   #nextJoinOrder = 1;
   #code?: string;
   #lobbyDeadline?: number;
@@ -142,10 +146,11 @@ export class ReactorRescueRoom extends Room<{ state: SynchronizedRoomState }> {
     // The lobby may launch or expire while a reservation is outstanding.
     this.#expireDisconnectedSeats();
     this.#checkLobbyAdmission();
-    if (this.#disconnectedUntil.has(client.sessionId)) {
+    if (this.#disconnectedSeats.has(client.sessionId)) {
       throw new ServerError(ADMISSION_UNAVAILABLE_MATCHMAKE_CODE, 'admission-unavailable');
     }
     if (this.#seatsBySession.has(client.sessionId)) return;
+    client.reconnectionToken = randomUUID();
     const seatId = randomUUID();
     const joinOrder = this.#nextJoinOrder++;
     const player = new CrewSeatState({
@@ -171,9 +176,46 @@ export class ReactorRescueRoom extends Room<{ state: SynchronizedRoomState }> {
     const seat = this.state.crew.get(seatId)!;
     seat.connected = false;
     if (this.state.phase === 'lobby') seat.ready = false;
-    this.#disconnectedUntil.set(sessionId, performance.now() + DISCONNECTED_SEAT_GRACE_MS);
+    const deadline = performance.now() + DISCONNECTED_SEAT_GRACE_MS;
+    const reservation = this.allowReconnection(client, DISCONNECTED_SEAT_GRACE_MS / 1_000);
+    if (!super.hasReservedSeat(sessionId, client.reconnectionToken)) {
+      // Connections that closed before acknowledging the join have no resumable session.
+      void reservation.catch(() => {});
+      this.#releaseHumanSeat(sessionId, seatId, performance.now());
+      return;
+    }
+    this.#disconnectedSeats.set(sessionId, { deadline, reservation });
+    void reservation.catch(() => this.#expireDisconnectedSeats());
     this.autoDispose = false;
-    if (this.state.phase === 'lobby') return this.#updateHumanCapacity();
+  }
+
+  override hasReservedSeat(sessionId: string, token?: string) {
+    if (token) {
+      const hold = this.#disconnectedSeats.get(sessionId);
+      if (!hold || performance.now() >= hold.deadline) return false;
+    }
+    return super.hasReservedSeat(sessionId, token);
+  }
+
+  // Disable Colyseus's HTTP reconnect flow, which supports live-session
+  // replacement and expects clients to forward the token in the URL.
+  override checkReconnectionToken(): never {
+    throw new ServerError(403, 'reconnection-unavailable');
+  }
+
+  onReconnect(client: Client) {
+    const hold = this.#disconnectedSeats.get(client.sessionId);
+    const seatId = this.#seatsBySession.get(client.sessionId);
+    const seat = seatId === undefined ? undefined : this.state.crew.get(seatId);
+    if (!hold || performance.now() >= hold.deadline || !seat || seat.connected || seat.isBot) {
+      this.#expireDisconnectedSeats();
+      throw new ServerError(CloseCode.FAILED_TO_RECONNECT, 'reconnection-unavailable');
+    }
+    this.#disconnectedSeats.delete(client.sessionId);
+    client.reconnectionToken = randomUUID();
+    seat.connected = true;
+    if (this.state.hostSeatId === undefined) this.#selectHost();
+    this.autoDispose = this.state.phase !== 'lobby' && this.#disconnectedSeats.size === 0;
   }
 
   #releaseHumanSeat(sessionId: string, seatId: string, departedAt: number) {
@@ -186,18 +228,15 @@ export class ReactorRescueRoom extends Room<{ state: SynchronizedRoomState }> {
   }
 
   #expireDisconnectedSeats() {
-    const before = this.#disconnectedUntil.size;
-    if (before === 0) return;
     const now = performance.now();
-    for (const [sessionId, deadline] of this.#disconnectedUntil) {
+    for (const [sessionId, { deadline, reservation }] of this.#disconnectedSeats) {
       if (now < deadline) continue;
-      this.#disconnectedUntil.delete(sessionId);
+      this.#disconnectedSeats.delete(sessionId);
+      reservation.reject(false);
       const seatId = this.#seatsBySession.get(sessionId);
       if (seatId) this.#releaseHumanSeat(sessionId, seatId, deadline);
     }
-    if (this.#disconnectedUntil.size === before) return;
-    if (this.state.phase === 'lobby') void this.#updateHumanCapacity();
-    else if (this.#disconnectedUntil.size === 0) this.autoDispose = true;
+    if (this.state.phase !== 'lobby' && this.#disconnectedSeats.size === 0) this.autoDispose = true;
   }
 
   async #handleAction(client: Client, message: unknown) {
@@ -342,7 +381,8 @@ export class ReactorRescueRoom extends Room<{ state: SynchronizedRoomState }> {
   }
 
   #humanCapacity(crewSize = this.state.crewSize) {
-    return crewSize - this.#botCount() - this.#disconnectedUntil.size;
+    // Colyseus already counts reconnection reservations toward the human limit.
+    return crewSize - this.#botCount();
   }
 
   #updateHumanCapacity() {
@@ -541,7 +581,7 @@ export class ReactorRescueRoom extends Room<{ state: SynchronizedRoomState }> {
     this.#roundCrew = [];
     this.#roundSummary = undefined;
     this.#seatsBySession.clear();
-    this.#disconnectedUntil.clear();
+    this.#disconnectedSeats.clear();
     this.#lobbyDeadline = undefined;
     this.#releaseRoomCode();
   }

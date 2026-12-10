@@ -1,9 +1,10 @@
-import { Client, type Room } from '@colyseus/sdk';
+import { Client, CloseCode, type Room } from '@colyseus/sdk';
 import { useSyncExternalStore } from 'react';
 import type { SynchronizedRoomState } from '../../server/src/room-state.ts';
 import { DEFAULT_HTTP_PORT } from '../../shared/src/health.ts';
 import {
-  ACTION_ACKNOWLEDGEMENT_MESSAGE, ACTION_MESSAGE, MULTIPLAYER_PROTOCOL_VERSION, REACTOR_RESCUE_ROOM, YOUR_SEAT_MESSAGE,
+  ACTION_ACKNOWLEDGEMENT_MESSAGE, ACTION_MESSAGE, MULTIPLAYER_PROTOCOL_VERSION, REACTOR_RESCUE_ROOM,
+  RECONNECT_SUBPROTOCOL, YOUR_SEAT_MESSAGE,
   type ActionAcknowledgement, type ActionRequest, type ConnectionErrorCode, type CrewSize,
 } from '../../shared/src/multiplayer.ts';
 import { ROOM_CODE_PATH } from '../../shared/src/room-code.ts';
@@ -69,7 +70,7 @@ async function resolveInvite(client: Client, roomCode: string, signal: AbortSign
 export function createRoomConnection(endpoint?: string) {
   const listeners = new Set<() => void>();
   let snapshot: ConnectionSnapshot = idle;
-  let active: { room: Room<unknown, SynchronizedRoomState>; detach: () => void } | undefined;
+  let active: { room: Room<unknown, SynchronizedRoomState>; recovering: boolean; detach: () => void } | undefined;
   let pending: { key: string; result: Promise<boolean>; abort: AbortController } | undefined;
   let leaving: Promise<void> | undefined;
 
@@ -83,11 +84,15 @@ export function createRoomConnection(endpoint?: string) {
   function attach(room: Room<unknown, SynchronizedRoomState>) {
     const onState = (state: SynchronizedRoomState) => {
       if (active?.room === room && snapshot.status === 'connected') {
+        active.recovering = false;
         publish({ ...snapshot, state: roomSnapshot(state) });
       }
     };
+    const onDrop = () => {
+      if (active?.room === room) active.recovering = true;
+    };
     const onError = (code: number) => {
-      if (active?.room === room && snapshot.status === 'connected') {
+      if (active?.room === room && !active.recovering && snapshot.status === 'connected') {
         publish({ ...snapshot, ...connectionProblem(classifyConnectionCode(code)) });
       }
     };
@@ -105,16 +110,18 @@ export function createRoomConnection(endpoint?: string) {
     const removeSeatIdentity = room.onMessage<string>(YOUR_SEAT_MESSAGE, (seatId) => {
       if (active?.room === room && snapshot.status === 'connected') publish({ ...snapshot, seatId });
     });
-    active = { room, detach: () => {
+    active = { room, recovering: false, detach: () => {
       removeAcknowledgement();
       removeSeatIdentity();
       room.onStateChange.remove(onState);
       room.onError.remove(onError);
       room.onLeave.remove(onLeave);
+      room.onDrop.remove(onDrop);
     } };
     room.onStateChange(onState);
     room.onError(onError);
     room.onLeave(onLeave);
+    room.onDrop(onDrop);
     publish({ status: 'connected', roomId: room.roomId, state: room.state && roomSnapshot(room.state) });
   }
 
@@ -142,7 +149,7 @@ export function createRoomConnection(endpoint?: string) {
           if (leaving) return false;
           room = await client.joinById<SynchronizedRoomState>(roomId, options);
         }
-        room.reconnection.enabled = false;
+        configureReconnection(room);
         if (leaving) {
           await room.leave();
           return false;
@@ -206,7 +213,7 @@ export function createRoomConnection(endpoint?: string) {
   }
 
   function sendAction(request: ActionRequest) {
-    if (!active?.room.connection.isOpen) return false;
+    if (!active?.room.connection.isOpen || active.recovering) return false;
     active.room.send(ACTION_MESSAGE, request);
     return true;
   }
@@ -220,6 +227,33 @@ export function createRoomConnection(endpoint?: string) {
     leave,
     sendAction,
   };
+}
+
+function configureReconnection(room: Room<unknown, SynchronizedRoomState>) {
+  const { connection } = room;
+  const { transport } = connection;
+  if (!('protocols' in transport) || !connection.url) {
+    room.reconnection.enabled = false;
+    return;
+  }
+  const endpoint = new URL(connection.url);
+  room.reconnection.minUptime = 0;
+  connection.reconnect = ({ reconnectionToken, skipHandshake }) => {
+    const url = new URL(endpoint);
+    if (skipHandshake) url.searchParams.set('skipHandshake', '1');
+    transport.protocols = [RECONNECT_SUBPROTOCOL, `${RECONNECT_SUBPROTOCOL}.${reconnectionToken}`];
+    try {
+      transport.connect(url.toString(), connection.options);
+    } finally {
+      transport.protocols = undefined;
+    }
+  };
+  // The SDK treats a normal WebSocket close as terminal. Explicit room leave
+  // uses its own consented close code.
+  const onClose = connection.events.onclose;
+  connection.events.onclose = (event: CloseEvent) => onClose?.(event.code === CloseCode.NORMAL_CLOSURE
+    ? { code: CloseCode.ABNORMAL_CLOSURE, reason: event.reason }
+    : event);
 }
 
 export function useRoomConnection(connection: ReturnType<typeof createRoomConnection>) {

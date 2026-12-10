@@ -1,7 +1,9 @@
-import { Room } from '@colyseus/core';
+import { matchMaker, Room } from '@colyseus/core';
+import { WebSocketClient } from '@colyseus/ws-transport';
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { SynchronizedRoomState } from '../../server/src/room-state.ts';
-import { startMultiplayerHarness } from '../../server/test/multiplayer-harness.ts';
+import { ReactorRescueRoom } from '../../server/src/reactor-rescue-room.ts';
+import { startMultiplayerHarness, waitForRoomState } from '../../server/test/multiplayer-harness.ts';
 import { ACTION_MESSAGE, type ActionRequest } from '../../shared/src/multiplayer.ts';
 import { createRoomConnection } from './room-connection.ts';
 
@@ -170,4 +172,64 @@ it('reports a server-driven disconnect and stops delivering room patches', async
   await connection.leave();
   await connection.leave();
   expect(connection.getSnapshot()).toEqual({ status: 'idle' });
+});
+
+it('resumes the browser session with current round state and its original action history', async () => {
+  expect(await connection.create(2)).toBe(true);
+  const initial = connection.getSnapshot();
+  if (initial.status !== 'connected') throw new Error('Expected the adapter to connect');
+  const room = matchMaker.getLocalRoomById(initial.roomId);
+  if (!(room instanceof ReactorRescueRoom)) throw new Error('Expected the production room');
+  vi.spyOn(room.clock, 'tick').mockImplementation(() => {});
+  const scheduler = vi.spyOn(room.clock, 'setInterval');
+  const guest = await harness.joinRoom<SynchronizedRoomState>(initial.roomId);
+  const snapshot = () => {
+    const current = connection.getSnapshot();
+    if (current.status !== 'connected') throw new Error('Expected the adapter to own a room');
+    return current;
+  };
+  const send = async (action: ActionRequest) => {
+    const previous = snapshot().lastActionAcknowledgement;
+    expect(connection.sendAction(action)).toBe(true);
+    await vi.waitFor(() => {
+      expect(snapshot().lastActionAcknowledgement).not.toBe(previous);
+      expect(snapshot().lastActionAcknowledgement).toMatchObject({ requestId: action.requestId, result: 'accepted' });
+    });
+  };
+  const oldClient = room.clients.find((client) => client.sessionId !== guest.sessionId);
+  if (!(oldClient instanceof WebSocketClient)) throw new Error('Expected the adapter WebSocket');
+  guest.send(ACTION_MESSAGE, { scope: 'lobby', requestId: 'guest-role', intent: { kind: 'select-role', role: 'engineer' } });
+  guest.send(ACTION_MESSAGE, { scope: 'lobby', requestId: 'guest-ready', intent: { kind: 'set-ready', ready: true } });
+  await send({ scope: 'lobby', requestId: 'host-role', intent: { kind: 'select-role', role: 'operator' } });
+  await send({ scope: 'lobby', requestId: 'host-ready', intent: { kind: 'set-ready', ready: true } });
+  await waitForRoomState(guest, (state) => state.lobbyReady);
+  await send({ scope: 'lobby', requestId: 'launch', intent: { kind: 'launch-round' } });
+  const active = await waitForRoomState(guest, (state) => state.phase === 'active');
+  const seatId = active.hostSeatId!;
+  const playerId = active.crew.get(seatId)?.playerId;
+  const action = { scope: 'round', roundId: active.roundId!, requestId: 'cool-once', intent: { kind: 'cool' } } as const;
+  await send(action);
+  const timer = scheduler.mock.results[0]?.value;
+  if (!timer) throw new Error('Expected the active round timer');
+
+  const originalLeave = room.onLeave.bind(room);
+  const onLeave = vi.spyOn(room, 'onLeave').mockImplementationOnce((client, code) => {
+    originalLeave(client, code);
+    expect(room.state.crew.get(seatId)?.connected).toBe(false);
+    timer.tick(1_000);
+  });
+  oldClient.ref.terminate();
+  await vi.waitFor(() => {
+    expect(snapshot()).toMatchObject({ seatId, state: {
+      hostSeatId: seatId, roundId: action.roundId, elapsedTicks: 1,
+      crew: { [seatId]: { playerId, role: 'operator', connected: true } },
+    } });
+  }, { timeout: 2_000 });
+  onLeave.mockRestore();
+  const serverSnapshot = room.state.toJSON();
+  expect(snapshot().state).toMatchObject(serverSnapshot);
+  expect(serverSnapshot.crew[seatId]?.actionEligibleTicks.cool).toBeGreaterThan(0);
+  await send(action);
+  expect(room.state.toJSON()).toEqual(serverSnapshot);
+  expect(scheduler).toHaveBeenCalledTimes(1);
 });

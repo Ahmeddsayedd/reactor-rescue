@@ -216,6 +216,7 @@ export class ReactorRescueRoom extends Room<{ state: SynchronizedRoomState }> {
     seat.connected = true;
     if (this.state.hostSeatId === undefined) this.#selectHost();
     this.autoDispose = this.state.phase !== 'lobby' && this.#disconnectedSeats.size === 0;
+    client.send(YOUR_SEAT_MESSAGE, seatId);
   }
 
   #releaseHumanSeat(sessionId: string, seatId: string, departedAt: number) {

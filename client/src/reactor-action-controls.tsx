@@ -68,7 +68,6 @@ export function ReactorActionControls({ snapshot, connection }: {
   snapshot: ConnectedSnapshot;
   connection: Pick<ReturnType<typeof createRoomConnection>, 'getSnapshot' | 'sendAction'>;
 }) {
-  const nextId = useRef(0);
   const current = useRef<RoundSubmission>(undefined);
   const [submitted, setSubmitted] = useState<RoundSubmission>();
   const [sendError, setSendError] = useState('');
@@ -93,7 +92,9 @@ export function ReactorActionControls({ snapshot, connection }: {
   function submit(intent: RoundIntent) {
     const latest = connection.getSnapshot();
     if (current.current && submissionStatus(latest, current.current)?.pending) return;
-    const submission = prepareRoundSubmission(latest, room?.roundId, `player-action-${++nextId.current}`, intent);
+    // The server retains this seat's request history across a page reload.
+    const requestId = `player-action-${crypto.getRandomValues(new Uint32Array(4)).join('-')}`;
+    const submission = prepareRoundSubmission(latest, room?.roundId, requestId, intent);
     if (!submission) return;
     current.current = submission;
     if (!connection.sendAction(submission.request)) {

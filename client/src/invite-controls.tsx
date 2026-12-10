@@ -2,21 +2,23 @@ import { useLayoutEffect, useRef, useState, type FormEvent } from 'react';
 import { DEFAULT_CREW_SIZE, type CrewSize, type LobbyIntent } from '../../shared/src/multiplayer.ts';
 import { normalizeRoomCode } from '../../shared/src/room-code.ts';
 import { connectionProblem } from './connection-errors.ts';
+import { ConnectionStatus } from './connection-status.tsx';
 import { createInviteLink, readInviteLink } from './invite-link.ts';
 import { LobbyControls } from './lobby-controls.tsx';
 import { ReactorActionControls } from './reactor-action-controls.tsx';
-import { ReactorDashboard } from './reactor-dashboard.tsx';
+import { ReactorDashboard, ReactorTelemetry } from './reactor-dashboard.tsx';
 import { createRoomConnection, useRoomConnection } from './room-connection.ts';
 import { DisplayNameForm, ShareInvite } from './room-identity.tsx';
 import { RoomAnnouncements } from './room-announcements.tsx';
 import { RoundResults } from './round-results.tsx';
 
 function isPending(status: ReturnType<typeof useRoomConnection>['status']) {
-  return status === 'creating' || status === 'joining' || status === 'restoring' || status === 'leaving';
+  return status === 'creating' || status === 'joining' || status === 'restoring' || status === 'reconnecting' || status === 'leaving';
 }
 
 export function InviteControls({ page }: { page: URL }) {
-  const invite = readInviteLink(page);
+  const [returnedToEntry, setReturnedToEntry] = useState(false);
+  const invite = readInviteLink(returnedToEntry ? new URL('/', page) : page);
   const [connection] = useState(() => createRoomConnection());
   const [crewSize, setCrewSize] = useState<CrewSize>(DEFAULT_CREW_SIZE);
   const [roomCodeInput, setRoomCodeInput] = useState('');
@@ -25,10 +27,13 @@ export function InviteControls({ page }: { page: URL }) {
   const snapshot = useRoomConnection(connection);
   const room = snapshot.status === 'connected' ? snapshot.state : undefined;
   const screen = snapshot.status === 'connected' ? room?.phase ?? 'lobby'
-    : snapshot.status === 'leaving' ? 'leaving' : 'entry';
+    : snapshot.status === 'leaving' || snapshot.status === 'reconnecting' || snapshot.status === 'unavailable'
+      ? snapshot.status : 'entry';
   const previousScreen = useRef(screen);
   const focusId = screen === 'active' ? 'reactor-dashboard-title' : screen === 'ended' ? 'mission-results-title'
-    : screen === 'lobby' ? 'crew-lobby-title' : invite.status === 'valid' ? 'join-room-title' : 'create-room-title';
+    : screen === 'lobby' ? 'crew-lobby-title' : screen === 'reconnecting' || screen === 'unavailable' ? 'recovery-exit'
+      : invite.status === 'valid' ? 'join-room-title' : 'create-room-title';
+  const restored = snapshot.status === 'connected' && snapshot.restored;
 
   useLayoutEffect(() => {
     void connection.restore();
@@ -42,9 +47,12 @@ export function InviteControls({ page }: { page: URL }) {
     previousScreen.current = screen;
     if (screen !== 'leaving') {
       window.scrollTo(0, 0);
-      document.getElementById(focusId)?.focus({ preventScroll: true });
+      const restoredControl = restored && document.querySelector<HTMLElement>(
+        ':is(.dashboard-actions, .lobby-preparation, .results-replay) button:not([aria-disabled="true"]):not(:disabled)',
+      );
+      (restoredControl || document.getElementById(focusId))?.focus();
     }
-  }, [screen, focusId]);
+  }, [screen, focusId, restored]);
 
   function sendLobbyIntent(intent: LobbyIntent) {
     const requestId = `lobby-${++nextLobbyRequest.current}`;
@@ -54,6 +62,17 @@ export function InviteControls({ page }: { page: URL }) {
   }
 
   function renderScreen() {
+    if (snapshot.status === 'reconnecting' || snapshot.status === 'unavailable') {
+      const staleRoom = snapshot.status === 'reconnecting' ? snapshot.lastState : undefined;
+      return <div className={staleRoom?.phase === 'active' ? 'active-dashboard recovery-screen' : 'invite-controls recovery-screen'}>
+        <button id="recovery-exit" type="button" onClick={() => {
+          setReturnedToEntry(true);
+          void connection.leave();
+        }}>{snapshot.status === 'reconnecting' ? 'Stop reconnecting and return to room entry' : 'Return to room entry'}</button>
+        {staleRoom?.phase === 'active' && <ReactorTelemetry room={staleRoom} stale />}
+      </div>;
+    }
+
     if (invite.status === 'invalid' && !isPending(snapshot.status) && snapshot.status !== 'connected') {
       return <div className="invite-controls room-entry room-entry--invite">
         {snapshot.status === 'error' && <p className="room-entry-feedback" role="alert">{snapshot.error}</p>}
@@ -105,7 +124,7 @@ export function InviteControls({ page }: { page: URL }) {
     const invited = invite.status === 'valid';
     const pendingMessage = snapshot.status === 'creating' ? 'Creating room…'
       : snapshot.status === 'joining' ? 'Joining room…'
-        : snapshot.status === 'restoring' ? 'Restoring previous session…' : 'Leaving room…';
+        : 'Leaving room…';
 
     function createRoom(event: FormEvent<HTMLFormElement>) {
       event.preventDefault();
@@ -151,7 +170,7 @@ export function InviteControls({ page }: { page: URL }) {
         </>}
         <button className={invited ? undefined : 'room-entry-secondary'} type="submit" aria-disabled={busy || undefined}>Join room</button>
       </form>
-      {busy && <p className="room-entry-feedback" role="status">{pendingMessage}</p>}
+      {busy && snapshot.status !== 'restoring' && <p className="room-entry-feedback" role="status">{pendingMessage}</p>}
       {invalidCode ? <p className="room-entry-feedback" id="room-code-error" role="alert">
         Enter the six-character room code from your host.
       </p> : snapshot.status === 'error' && <p className="room-entry-feedback" role="alert">{snapshot.error}</p>}
@@ -160,7 +179,9 @@ export function InviteControls({ page }: { page: URL }) {
   }
 
   return <>
+    <ConnectionStatus snapshot={snapshot} />
     {renderScreen()}
-    <RoomAnnouncements room={room} localSeatId={snapshot.status === 'connected' ? snapshot.seatId : undefined} />
+    <RoomAnnouncements room={snapshot.status === 'reconnecting' ? snapshot.lastState : room}
+      localSeatId={snapshot.status === 'connected' || snapshot.status === 'reconnecting' ? snapshot.seatId : undefined} />
   </>;
 }

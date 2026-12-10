@@ -10,7 +10,7 @@ import {
 import { ROOM_CODE_PATH } from '../../shared/src/room-code.ts';
 import { classifyConnectionCode, ConnectionFailure, connectionProblem, describeConnectionFailure } from './connection-errors.ts';
 import { recoveryStore, type RecoverySession, type SessionStorage } from './recovery-session.ts';
-import { dropForNavigation, offerCredential, recoverRoom } from './recovery-transport.ts';
+import { dropForNavigation, isReservationUnavailable, offerCredential, recoverRoom } from './recovery-transport.ts';
 
 type RoomState = ReturnType<SynchronizedRoomState['toJSON']>;
 export type RoomSnapshot = Readonly<Omit<RoomState, 'crew'>> & {
@@ -22,11 +22,14 @@ type ConnectionSnapshot =
   | { readonly status: 'joining'; readonly roomId: string }
   | { readonly status: 'joining'; readonly roomCode: string }
   | { readonly status: 'creating' | 'restoring' }
+  | { readonly status: 'reconnecting'; readonly lastState?: RoomSnapshot; readonly seatId?: string }
+  | { readonly status: 'unavailable'; readonly reason: 'reservation-unavailable' | 'connection-lost' }
   | {
     readonly status: 'connected';
     readonly roomId: string;
     readonly seatId?: string;
     readonly state: RoomSnapshot | undefined;
+    readonly restored?: true;
     readonly lastActionAcknowledgement?: Readonly<ActionAcknowledgement>;
     readonly error?: string;
     readonly errorCode?: ConnectionErrorCode;
@@ -89,30 +92,56 @@ export function createRoomConnection(
   }
 
   function attach(room: Room<unknown, SynchronizedRoomState>, restoring: boolean) {
+    let recoveredState: RoomSnapshot | undefined;
+    let recoveredSeatId: string | undefined;
+    let reservationRejected = false;
+    function finishRecovery() {
+      if (!active || active.room !== room || !recoveredState || !recoveredSeatId) return;
+      const seat = recoveredState.crew[recoveredSeatId];
+      if (!room.connection.isOpen || !seat?.connected || seat.isBot) return;
+      active.recovering = false;
+      reservationRejected = false;
+      publish({ status: 'connected', roomId: room.roomId, seatId: recoveredSeatId, state: recoveredState, restored: true });
+    }
+
     const onState = (state: SynchronizedRoomState) => {
-      if (active?.room === room && snapshot.status === 'connected') {
-        active.recovering = false;
+      if (active?.room !== room) return;
+      if (active.recovering) {
+        recoveredState = roomSnapshot(state);
+        finishRecovery();
+      } else if (snapshot.status === 'connected') {
         publish({ ...snapshot, state: roomSnapshot(state) });
       }
     };
     const onDrop = () => {
-      if (active?.room === room) active.recovering = true;
+      if (active?.room !== room) return;
+      active.recovering = true;
+      recoveredState = undefined;
+      recoveredSeatId = undefined;
+      if (snapshot.status === 'connected') {
+        publish({ status: 'reconnecting', lastState: snapshot.state, seatId: snapshot.seatId });
+      } else if (snapshot.status === 'restoring') {
+        publish({ status: 'reconnecting' });
+      }
     };
     const onReconnect = () => {
       // The SDK assigns the rotated credential after firing onReconnect.
       queueMicrotask(() => { if (active?.room === room) savedSession().save(room); });
     };
     const onError = (code: number) => {
-      if (active?.room === room && !active.recovering && snapshot.status === 'connected') {
+      if (active?.room !== room) return;
+      if (active.recovering) {
+        reservationRejected ||= isReservationUnavailable(code);
+      } else if (snapshot.status === 'connected') {
         publish({ ...snapshot, ...connectionProblem(classifyConnectionCode(code)) });
       }
     };
-    const onLeave = (code: number) => {
+    const onLeave = () => {
       if (active?.room !== room) return;
       active.detach();
       active = undefined;
       savedSession().clear();
-      publish({ status: 'error', ...connectionProblem(classifyConnectionCode(code)) });
+      publish({ status: 'unavailable', reason: reservationRejected ? 'reservation-unavailable' : 'connection-lost' });
     };
     const removeAcknowledgement = room.onMessage<ActionAcknowledgement>(ACTION_ACKNOWLEDGEMENT_MESSAGE, (acknowledgement) => {
       if (active?.room === room && snapshot.status === 'connected') {
@@ -120,7 +149,11 @@ export function createRoomConnection(
       }
     });
     const removeSeatIdentity = room.onMessage<string>(YOUR_SEAT_MESSAGE, (seatId) => {
-      if (active?.room === room && snapshot.status === 'connected' && snapshot.seatId !== seatId) {
+      if (active?.room !== room) return;
+      if (active.recovering) {
+        recoveredSeatId = seatId;
+        finishRecovery();
+      } else if (snapshot.status === 'connected' && snapshot.seatId !== seatId) {
         publish({ ...snapshot, seatId });
       }
     });
@@ -139,7 +172,7 @@ export function createRoomConnection(
     room.onDrop(onDrop);
     room.onReconnect(onReconnect);
     savedSession().save(room);
-    publish({ status: 'connected', roomId: room.roomId, state: room.state && roomSnapshot(room.state) });
+    if (!restoring) publish({ status: 'connected', roomId: room.roomId, state: room.state && roomSnapshot(room.state) });
   }
 
   function connect(target: ConnectionTarget): Promise<boolean> {
@@ -162,9 +195,6 @@ export function createRoomConnection(
         const options = { protocolVersion: MULTIPLAYER_PROTOCOL_VERSION, includeSeatId: true };
         if ('recovery' in target) {
           room = await recoverRoom(client, target.recovery, abort.signal);
-          if (!room) {
-            throw new ConnectionFailure('room-unavailable', 'Your previous session could not be restored. Create or join a room to continue.');
-          }
         } else if ('create' in target) {
           room = await client.create<SynchronizedRoomState>(REACTOR_RESCUE_ROOM, { ...options, crewSize: target.crewSize });
         } else {
@@ -192,7 +222,10 @@ export function createRoomConnection(
         if (room?.connection.isOpen) room.connection.close();
         if ('recovery' in target && !navigating) savedSession().clear();
         if (!leaving && !navigating) {
-          publish({ status: 'error', ...describeConnectionFailure(error) });
+          const problem = describeConnectionFailure(error);
+          publish('recovery' in target
+            ? { status: 'unavailable', reason: problem.errorCode === 'room-unavailable' ? 'reservation-unavailable' : 'connection-lost' }
+            : { status: 'error', ...problem });
         }
         return false;
       } finally {

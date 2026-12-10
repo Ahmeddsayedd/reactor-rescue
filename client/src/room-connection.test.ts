@@ -177,7 +177,7 @@ it('reports a server-driven disconnect and stops delivering room patches', async
   const peer = serverRoom.clients.find((client) => client.sessionId !== owner.sessionId);
   if (!peer) throw new Error('Expected the adapter to have a server-side connection');
   peer.leave();
-  await vi.waitFor(() => expect(connection.getSnapshot()).toEqual({ status: 'error', errorCode: 'network-unavailable', error: expect.any(String) }));
+  await vi.waitFor(() => expect(connection.getSnapshot()).toEqual({ status: 'unavailable', reason: 'reservation-unavailable' }));
   const disconnected = connection.getSnapshot();
   serverRoom.state.energy = 43;
   expect(connection.getSnapshot()).toBe(disconnected);
@@ -247,10 +247,18 @@ it.each(['transport drop', 'reload'])('resumes after %s with current round state
     expect(await connection.create()).toBe(false);
     expect(await restoring).toBe(true);
   } else {
+    await vi.waitFor(() => expect(snapshot().state?.coordinatedRepairRequest?.requestingSeatId).toBe(seatId));
+    const beforeDrop = snapshot().state;
     oldClient.ref.terminate();
+    await vi.waitFor(() => expect(connection.getSnapshot()).toEqual({
+      status: 'reconnecting', lastState: beforeDrop, seatId,
+    }));
+    expect(connection.sendAction(action)).toBe(false);
+    expect(await connection.restore()).toBe(false);
+    expect(await connection.create()).toBe(false);
   }
   await vi.waitFor(() => {
-    expect(snapshot()).toMatchObject({ seatId, state: {
+    expect(snapshot()).toMatchObject({ restored: true, seatId, state: {
       hostSeatId: seatId, roundId: action.roundId, elapsedTicks: 1,
       coordinatedRepairRequest: expect.objectContaining({ requestingSeatId: seatId }),
       crew: { [seatId]: { playerId, role: 'operator', connected: true } },
@@ -296,7 +304,7 @@ it('clears expired credentials and allows a new admission to the lobby', async (
     try { room.expireDisconnectedSeats(); } finally { clock.mockRestore(); }
     connection = createRoomConnection(harness.origin, tab.getStorage);
     expect(await connection.restore()).toBe(false);
-    expect(connection.getSnapshot()).toMatchObject({ status: 'error', errorCode: 'room-unavailable' });
+    expect(connection.getSnapshot()).toEqual({ status: 'unavailable', reason: 'reservation-unavailable' });
     expect(tab.entries.size).toBe(0);
     expect(room.state.crew.has(seatId)).toBe(false);
     expect(await connection.join(initial.roomId)).toBe(true);

@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { CloseCode, matchMaker, Room, ServerError, type Client, type Delayed } from '@colyseus/core';
 import {
   ACTION_ACKNOWLEDGEMENT_MESSAGE, ACTION_MESSAGE, ADMISSION_UNAVAILABLE_MATCHMAKE_CODE,
-  DEFAULT_CREW_SIZE, IDENTITY_CLAIM_MATCHMAKE_CODE, INVALID_CAPACITY_MATCHMAKE_CODE, ROOM_FULL_MATCHMAKE_CODE,
+  DEFAULT_CREW_SIZE, DISCONNECTED_SEAT_GRACE_MS, IDENTITY_CLAIM_MATCHMAKE_CODE, INVALID_CAPACITY_MATCHMAKE_CODE, ROOM_FULL_MATCHMAKE_CODE,
   MULTIPLAYER_PROTOCOL_VERSION, PLAYER_ROLES, PROTOCOL_INCOMPATIBLE_MATCHMAKE_CODE, YOUR_SEAT_MESSAGE,
   type ActionAcknowledgement, type ActionRejectionCode, type BotSeatOrigin, type PlayerRole, type RoundOutcome,
   type RoundSummary,
@@ -23,7 +23,7 @@ import { captureRoundCrew, createRoundSummary } from './round-summary.ts';
 
 const BOT_DECISION_INTERVAL_TICKS = 2;
 export const LOBBY_EXPIRATION_MS = 60_000;
-export const DISCONNECTED_SEAT_GRACE_MS = 30_000;
+export { DISCONNECTED_SEAT_GRACE_MS } from '../../shared/src/multiplayer.ts';
 
 export function isRecoverableDisconnect(code: number) {
   return code === CloseCode.NORMAL_CLOSURE || code === CloseCode.GOING_AWAY

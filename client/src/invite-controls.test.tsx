@@ -42,7 +42,6 @@ it('shows the normalized invited room as a single join form and gives malformed 
 it.each([
   [{ status: 'creating' }, 'Creating room…'],
   [{ status: 'joining', roomCode: 'ABC234' }, 'Joining room…'],
-  [{ status: 'restoring' }, 'Restoring previous session…'],
   [{ status: 'leaving' }, 'Leaving room…'],
 ] as const)('disables both forms during $0.status', (snapshot, message) => {
   const markup = renderEntry('/', snapshot);
@@ -51,6 +50,12 @@ it.each([
   expect(markup.match(/type="submit" aria-disabled="true"/g)).toHaveLength(2);
   expect(markup).toMatch(/<select[^>]*aria-disabled="true"/);
   expect(markup).toMatch(/<input[^>]*readOnly=""/);
+});
+
+it('announces saved-seat recovery and locks matchmaking during reload', () => {
+  const markup = renderEntry('/', { status: 'restoring' });
+  expect(markup).toContain('role="status" aria-atomic="true"><strong>Restoring previous session…');
+  expect(markup.match(/type="submit" aria-disabled="true"/g)).toHaveLength(2);
 });
 
 it.each(['room-full', 'room-unavailable', 'network-unavailable'] as const)(
@@ -69,6 +74,41 @@ function connectedRoom(phase: 'lobby' | 'active' | 'ended' = 'lobby') {
   state.crew.set('guest-seat', new CrewSeatState({ displayName: 'Alex', connected: true, role: 'operator' }));
   return { ...state.toJSON(), orderedSeatIds: ['host-seat', 'guest-seat'] };
 }
+
+it('shows only last received telemetry during automatic recovery, then restores live controls', () => {
+  const state = { ...connectedRoom('active'), temperature: 81, elapsedTicks: 10 };
+  const stale = renderEntry('/', { status: 'reconnecting', lastState: state, seatId: 'host-seat' });
+  expect(stale).toContain('role="status" aria-atomic="true"><strong>Disconnected. Reconnecting automatically…');
+  expect(stale).toContain('holds eligible seats for 30 seconds after it detects the drop');
+  expect(stale).toContain('Stop reconnecting and return to room entry');
+  expect(stale).toContain('Stale reactor telemetry');
+  expect(stale).toContain('value="81"');
+  expect(stale).not.toMatch(/role="timer"|Cool reactor|Start round|Save name|Join room/);
+
+  const connected = { status: 'connected', roomId: 'room', seatId: 'host-seat', state } as const;
+  expect(renderEntry('/', connected)).toContain('role="status" aria-atomic="true"><strong>Connected');
+  const restored = renderEntry('/', {
+    ...connected, restored: true, state: { ...state, temperature: 70, elapsedTicks: 12, cooperationComplete: true },
+  });
+  expect(restored).toContain('role="status" aria-atomic="true"><strong>Connection restored');
+  expect(restored).toContain('value="70"');
+  expect(restored).toContain('>02:48</strong>');
+  expect(restored).toContain('Complete</p>');
+  expect(restored).toContain('Cool reactor</button>');
+  expect(restored).not.toContain('Stale reactor telemetry');
+});
+
+it('withholds lobby actions during recovery and offers room entry when the session is unavailable', () => {
+  const reconnecting = renderEntry('/', { status: 'reconnecting', lastState: connectedRoom() });
+  expect(reconnecting).not.toMatch(/Start round|Save name|Join room|Add bot/);
+  const expired = renderEntry('/?invite=ABC234', { status: 'unavailable', reason: 'reservation-unavailable' });
+  expect(expired).toContain('role="status" aria-atomic="true"><strong>Session unavailable');
+  expect(expired).toContain('reservation or recovery credential may have expired');
+  expect(expired).toContain('If a bot has taken over your seat');
+  expect(expired).toMatch(/id="recovery-exit"[^>]*>Return to room entry/);
+  expect(expired).not.toMatch(/type="submit"|Reactor telemetry/);
+  expect(renderEntry('/', { status: 'unavailable', reason: 'connection-lost' })).toContain('Check your network before joining again');
+});
 
 it.each(['http://localhost:5173', 'https://crew.example'])('marks the authoritative local seat and generates a public invite on %s', (origin) => {
   const markup = renderEntry(`${origin}/?sessionId=private&reconnectionToken=private#private`, {

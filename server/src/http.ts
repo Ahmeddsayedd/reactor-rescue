@@ -1,5 +1,5 @@
 import { once } from 'node:events';
-import { createServer, type RequestListener } from 'node:http';
+import { createServer, type IncomingMessage, type RequestListener, type ServerResponse } from 'node:http';
 import { createRouter, matchMaker, Server, ServerError } from '@colyseus/core';
 import { HEALTH_PATH } from '../../shared/src/health.ts';
 import { ADMISSION_UNAVAILABLE_MATCHMAKE_CODE, REACTOR_RESCUE_ROOM, RECONNECT_SUBPROTOCOL } from '../../shared/src/multiplayer.ts';
@@ -7,6 +7,10 @@ import { ROOM_CODE_PATH } from '../../shared/src/room-code.ts';
 import { ReactorRescueRoom } from './reactor-rescue-room.ts';
 import { ReconnectionTransport } from './reconnection-transport.ts';
 import { RoomCodes } from './room-codes.ts';
+import {
+  AdmissionTraffic, MATCHMAKING_BODY_TIMEOUT_MS, MAX_MATCHMAKING_BODY_BYTES,
+  MAX_MULTIPLAYER_MESSAGE_BYTES, MAX_PENDING_ADMISSIONS_PER_PEER,
+} from './traffic-limits.ts';
 
 function requestPath(url: string | undefined) {
   return url?.split('?', 1)[0];
@@ -27,6 +31,50 @@ const handleHttpRequest: RequestListener = (request, response) => {
   response.end(JSON.stringify({ status: 'ok' }));
 };
 
+function readMatchmakingBody(request: IncomingMessage) {
+  return new Promise<Buffer>((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    let bytes = 0;
+    const timeout = setTimeout(() => fail(408, 'request-timeout'), MATCHMAKING_BODY_TIMEOUT_MS);
+    function finish() {
+      clearTimeout(timeout);
+      request.removeListener('data', read);
+      request.removeListener('end', end);
+      request.removeListener('close', closed);
+    }
+    function fail(code: number, message: string) {
+      finish();
+      request.pause();
+      reject(new ServerError(code, message));
+    }
+    function read(chunk: Buffer) {
+      bytes += chunk.length;
+      if (bytes > MAX_MATCHMAKING_BODY_BYTES) {
+        fail(413, 'payload-too-large');
+      } else {
+        chunks.push(chunk);
+      }
+    }
+    function end() {
+      finish();
+      resolve(Buffer.concat(chunks, bytes));
+    }
+    function closed() {
+      fail(400, 'invalid-payload');
+    }
+    request.on('data', read).once('end', end).once('close', closed).once('error', closed);
+  });
+}
+
+function rejectAdmission(response: ServerResponse, code: number, error: string) {
+  if (response.destroyed) return;
+  response.writeHead(code, {
+    Connection: 'close',
+    'Content-Type': 'application/json',
+    ...(code === 429 ? { 'Retry-After': '1' } : {}),
+  }).end(JSON.stringify({ code, error }));
+}
+
 async function reserveReactorSeat(request: Request) {
   if (request.method !== 'POST') return;
   const path = new URL(request.url).pathname;
@@ -46,9 +94,9 @@ async function reserveReactorSeat(request: Request) {
   }
 
   try {
+    await ReactorRescueRoom.onAuth('', options);
     // Let Colyseus release expired holds before the synchronous admission check.
     room.expireDisconnectedSeats();
-    await ReactorRescueRoom.onAuth('', options);
     const listing = await matchMaker.driver.findOne({ roomId });
     if (!listing || matchMaker.getLocalRoomById(roomId) !== room) {
       throw new ServerError(ADMISSION_UNAVAILABLE_MATCHMAKE_CODE, 'admission-unavailable');
@@ -62,15 +110,18 @@ async function reserveReactorSeat(request: Request) {
   }
 }
 
-export function createMultiplayerServer(serveClient?: RequestListener) {
+export function createMultiplayerServer(serveClient?: RequestListener, trafficNow = () => performance.now()) {
   const httpServer = createServer(handleHttpRequest);
   const roomCodes = new RoomCodes();
+  const httpTraffic = new AdmissionTraffic();
+  const socketTraffic = new AdmissionTraffic();
   let starting: Promise<void> | undefined;
   let shutdown: Promise<void> | undefined;
   let stopping = false;
   const gameServer = new Server({
     transport: new ReconnectionTransport({
       server: httpServer,
+      maxPayload: MAX_MULTIPLAYER_MESSAGE_BYTES,
       handleProtocols: (protocols) => protocols.has(RECONNECT_SUBPROTOCOL) ? RECONNECT_SUBPROTOCOL : false,
       beforeUpgrade: (request) => {
         if (stopping) return new Response(null, { status: 503 });
@@ -78,20 +129,25 @@ export function createMultiplayerServer(serveClient?: RequestListener) {
           return new Response(null, { status: 403 });
         }
       },
-    }),
+    }, socketTraffic, trafficNow),
     gracefullyShutdown: false,
     greet: false,
   });
   gameServer.router = createRouter({}, { onRequest: reserveReactorSeat });
   gameServer.define(REACTOR_RESCUE_ROOM, class extends ReactorRescueRoom {
     constructor() {
-      super(roomCodes);
+      super(roomCodes, trafficNow);
     }
   });
 
   const resolveRoomCode: RequestListener = (request, response) => {
     if (request.method !== 'GET') {
       response.writeHead(405, { Allow: 'GET' }).end();
+      return;
+    }
+    if (!httpTraffic.take(request.socket.remoteAddress, trafficNow())) {
+      response.setHeader('Access-Control-Allow-Origin', '*');
+      rejectAdmission(response, 429, 'rate-limited');
       return;
     }
 
@@ -113,6 +169,48 @@ export function createMultiplayerServer(serveClient?: RequestListener) {
     response.end(JSON.stringify(result));
   };
 
+  async function handleMatchmakingPost(request: IncomingMessage, response: ServerResponse) {
+    const headers = new Headers();
+    for (const [name, value] of Object.entries(request.headers)) {
+      if (value !== undefined) headers.set(name, Array.isArray(value) ? value.join(', ') : value);
+    }
+    const controller = matchMaker.controller;
+    for (const [name, value] of Object.entries({ ...controller.DEFAULT_CORS_HEADERS, ...controller.getCorsHeaders(headers) })) {
+      response.setHeader(name, value);
+    }
+    const peer = httpTraffic.take(request.socket.remoteAddress, trafficNow());
+    if (!peer || peer.pending >= MAX_PENDING_ADMISSIONS_PER_PEER) {
+      rejectAdmission(response, 429, 'rate-limited');
+      return;
+    }
+    if (Number(request.headers['content-length']) > MAX_MATCHMAKING_BODY_BYTES) {
+      rejectAdmission(response, 413, 'payload-too-large');
+      return;
+    }
+    peer.pending++;
+    try {
+      const body = await readMatchmakingBody(request);
+      if (response.destroyed || stopping) {
+        rejectAdmission(response, 503, 'admission-unavailable');
+        return;
+      }
+      const url = new URL(`http://localhost${request.url}`);
+      const result: Response = await gameServer.router.handler(new Request(url, {
+        method: 'POST', headers, body: new TextDecoder('utf-8', { fatal: true }).decode(body),
+      }));
+      const payload = Buffer.from(await result.arrayBuffer());
+      if (response.destroyed) return;
+      result.headers.forEach((value, name) => response.setHeader(name, value));
+      response.setHeader('Content-Length', payload.length);
+      response.writeHead(result.status).end(payload);
+    } catch (error) {
+      if (error instanceof ServerError) rejectAdmission(response, error.code, error.message);
+      else rejectAdmission(response, 400, 'invalid-payload');
+    } finally {
+      peer.pending--;
+    }
+  }
+
   async function bind(port: number, host: string) {
     await Promise.all([once(httpServer, 'listening'), gameServer.listen(port, host)]);
 
@@ -131,6 +229,8 @@ export function createMultiplayerServer(serveClient?: RequestListener) {
         response.writeHead(503, { Connection: 'close' }).end();
       } else if (path === ROOM_CODE_PATH) {
         resolveRoomCode(request, response);
+      } else if (path?.startsWith('/matchmake/') && request.method === 'POST') {
+        void handleMatchmakingPost(request, response);
       } else if (path?.startsWith('/matchmake/')) {
         matchmaking.call(httpServer, request, response);
       } else if (path === HEALTH_PATH || !serveClient) {
@@ -159,6 +259,8 @@ export function createMultiplayerServer(serveClient?: RequestListener) {
       // Stop the HTTP listener before Colyseus locks and disposes its rooms.
       await Promise.all([closed, gameServer.gracefullyShutdown(false)]);
       gameServer.removeRoomType(REACTOR_RESCUE_ROOM);
+      httpTraffic.clear();
+      socketTraffic.clear();
     })();
   }
 

@@ -22,6 +22,7 @@ export const INVALID_CAPACITY_MATCHMAKE_CODE = 461;
 export const ADMISSION_UNAVAILABLE_MATCHMAKE_CODE = 462;
 
 export type ConnectionErrorCode =
+  | 'rate-limited'
   | 'protocol-incompatible'
   | 'invalid-room-code'
   | 'identity-claim-not-allowed'
@@ -70,6 +71,7 @@ export type HumanActionRequest = Extract<ActionRequest, { scope: 'lobby' }>
   | (Extract<ActionRequest, { scope: 'round' }> & { actionGeneration: string });
 
 export const ACTION_REJECTION_CODES = [
+  'rate-limited',
   'invalid-payload',
   'wrong-phase',
   'wrong-round',

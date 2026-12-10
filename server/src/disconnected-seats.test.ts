@@ -230,8 +230,7 @@ it('rejects obsolete connections and buffered round actions after restoring the 
     const obsoleteReply = vi.spyOn(original, 'send').mockImplementation(() => {});
     try {
       deliverOldFrame(getMessageBytes.raw(Protocol.ROOM_DATA, ACTION_MESSAGE, { ...confirmation, actionGeneration }));
-      expect(obsoleteReply).toHaveBeenCalledWith(ACTION_ACKNOWLEDGEMENT_MESSAGE,
-        expect.objectContaining({ result: 'rejected', code: 'seat-not-eligible' }));
+      expect(obsoleteReply).not.toHaveBeenCalled();
     } finally {
       obsoleteReply.mockRestore();
     }

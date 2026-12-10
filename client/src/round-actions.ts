@@ -25,6 +25,7 @@ export const actionLabels: Record<Kind, string> = {
 };
 
 const rejections: Partial<Record<ActionRejectionCode, string>> = {
+  'rate-limited': 'Too many actions. Wait a moment and try again.',
   'wrong-phase': 'The round is no longer active.',
   'wrong-round': 'The round has changed.',
   'seat-not-eligible': 'Your seat is unavailable.',

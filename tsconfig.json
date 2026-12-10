@@ -14,5 +14,5 @@
     "rewriteRelativeImportExtensions": true,
     "noEmit": true
   },
-  "include": ["client/src", "server/src", "shared/src", "vite.config.ts"]
+  "include": ["browser", "client/src", "server/src", "shared/src", "playwright.config.ts", "vite.config.ts"]
 }

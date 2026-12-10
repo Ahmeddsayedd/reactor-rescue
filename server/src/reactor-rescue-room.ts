@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { CloseCode, matchMaker, Room, ServerError, type Client, type Delayed } from '@colyseus/core';
+import { ClientState, CloseCode, matchMaker, Room, ServerError, type Client, type Delayed } from '@colyseus/core';
 import {
   ACTION_ACKNOWLEDGEMENT_MESSAGE, ACTION_GENERATION_MESSAGE, ACTION_MESSAGE, ADMISSION_UNAVAILABLE_MATCHMAKE_CODE,
   DEFAULT_CREW_SIZE, DISCONNECTED_SEAT_GRACE_MS, IDENTITY_CLAIM_MATCHMAKE_CODE, INVALID_CAPACITY_MATCHMAKE_CODE, ROOM_FULL_MATCHMAKE_CODE,
@@ -20,6 +20,7 @@ import type { RoomCodes } from './room-codes.ts';
 import { CooperationRequestState, createRoundSummaryState, CrewSeatState, SynchronizedRoomState } from './room-state.ts';
 import { dispatchRoundAction, type RoundActionSource } from './round-action-dispatcher.ts';
 import { captureRoundCrew, createRoundSummary } from './round-summary.ts';
+import { ACTION_BURST, ACTION_REJECTION_INTERVAL_MS, ACTIONS_PER_SECOND, MAX_PENDING_LOBBY_ACTIONS, MAX_ROOM_MESSAGES_PER_SECOND, TokenBucket } from './traffic-limits.ts';
 
 const BOT_DECISION_INTERVAL_TICKS = 2;
 export const LOBBY_EXPIRATION_MS = 60_000;
@@ -37,8 +38,12 @@ function isCrewSize(value: unknown) {
 
 export class ReactorRescueRoom extends Room<{ state: SynchronizedRoomState }> {
   readonly #roomCodes: RoomCodes;
+  readonly #trafficNow: () => number;
   readonly #seatsBySession = new Map<string, string>();
   readonly #actionGenerations = new Map<Client, string>();
+  readonly #actionTraffic = new Map<string, {
+    bucket: TokenBucket; nextRejection: number; pending: number; closing: boolean;
+  }>();
   readonly #disconnectedSeats = new Map<string, {
     deadline: number;
     reservation: ReturnType<ReactorRescueRoom['allowReconnection']>;
@@ -51,9 +56,10 @@ export class ReactorRescueRoom extends Room<{ state: SynchronizedRoomState }> {
   #roundCrew: RoundSummary['crew'] = [];
   #roundSummary?: RoundSummary;
 
-  constructor(roomCodes: RoomCodes) {
+  constructor(roomCodes: RoomCodes, trafficNow = () => performance.now()) {
     super();
     this.#roomCodes = roomCodes;
+    this.#trafficNow = trafficNow;
   }
 
   static async onAuth(_token: string, options: unknown) {
@@ -63,6 +69,13 @@ export class ReactorRescueRoom extends Room<{ state: SynchronizedRoomState }> {
     if (hasIdentityClaim(options) || Object.hasOwn(options, 'botSeatId')) {
       throw new ServerError(IDENTITY_CLAIM_MATCHMAKE_CODE, 'identity-claim-not-allowed');
     }
+    if (!Object.keys(options).every((key) => key === 'protocolVersion' || key === 'crewSize' || key === 'includeSeatId')
+      || (Object.hasOwn(options, 'includeSeatId') && typeof options.includeSeatId !== 'boolean')) {
+      throw new ServerError(400, 'invalid-payload');
+    }
+    if (Object.hasOwn(options, 'crewSize') && !isCrewSize(options.crewSize)) {
+      throw new ServerError(INVALID_CAPACITY_MATCHMAKE_CODE, 'invalid-capacity');
+    }
     return true;
   }
 
@@ -71,6 +84,7 @@ export class ReactorRescueRoom extends Room<{ state: SynchronizedRoomState }> {
     if (!isCrewSize(crewSize)) throw new ServerError(INVALID_CAPACITY_MATCHMAKE_CODE, 'invalid-capacity');
 
     this.maxClients = crewSize;
+    this.maxMessagesPerSecond = MAX_ROOM_MESSAGES_PER_SECOND;
     const state = new SynchronizedRoomState({ crewSize });
     this.setState(state);
     this.#code = this.#roomCodes.assign(this.roomId);
@@ -165,6 +179,10 @@ export class ReactorRescueRoom extends Room<{ state: SynchronizedRoomState }> {
       playerId: randomUUID(), displayName: `Player ${joinOrder}`, connected: true, joinOrder,
     });
     this.#seatsBySession.set(client.sessionId, seatId);
+    this.#actionTraffic.set(client.sessionId, {
+      bucket: new TokenBucket(ACTION_BURST, ACTIONS_PER_SECOND, this.#trafficNow()),
+      nextRejection: 0, pending: 0, closing: false,
+    });
     this.#lobbyDeadline = undefined;
     this.state.crew.set(seatId, player);
     this.#bindActionGeneration(client);
@@ -232,6 +250,8 @@ export class ReactorRescueRoom extends Room<{ state: SynchronizedRoomState }> {
 
   #releaseHumanSeat(sessionId: string, seatId: string, departedAt: number) {
     if (!this.#seatsBySession.delete(sessionId)) return;
+    this.#actionTraffic.delete(sessionId);
+    this.#simulation?.acknowledgementsBySeat.delete(seatId);
     const seat = this.state.crew.get(seatId);
     const humansRemain = this.#seatsBySession.size > 0;
     if (this.state.phase === 'active' && humansRemain && seat && isPlayerRole(seat.role)) {
@@ -269,30 +289,52 @@ export class ReactorRescueRoom extends Room<{ state: SynchronizedRoomState }> {
   }
 
   async #handleAction(client: Client, message: unknown) {
+    if (client.state !== ClientState.JOINED || !this.#actionGenerations.has(client)) return;
+    const traffic = this.#actionTraffic.get(client.sessionId);
+    if (!traffic || traffic.closing) return;
+    const now = this.#trafficNow();
+    const allowed = traffic.bucket.take(now);
     if (!isRecord(message) || !isActionId(message.requestId)) return;
     const { requestId, scope, roundId } = message;
-    if (scope === 'round') {
-      // Without a usable request or round ID there is no safe reply correlation.
-      if (!isActionId(roundId)) return;
+    const identity = scope === 'lobby' ? { scope, requestId } as const
+      : scope === 'round' && isActionId(roundId) ? { scope, requestId, roundId } as const : undefined;
+    if (!identity) return;
+    if (!allowed || (scope === 'lobby' && traffic.pending >= MAX_PENDING_LOBBY_ACTIONS)) {
+      if (now < traffic.nextRejection) {
+        traffic.closing = true;
+        client.leave(CloseCode.WITH_ERROR);
+        return;
+      }
+      traffic.nextRejection = now + ACTION_REJECTION_INTERVAL_MS;
+      client.send(ACTION_ACKNOWLEDGEMENT_MESSAGE, {
+        ...identity, result: 'rejected', code: 'rate-limited',
+      } satisfies ActionAcknowledgement);
+      return;
+    }
+    if (identity.scope === 'round') {
       const seatId = this.clients.includes(client) ? this.#connectedHumanSeatId(client) : undefined;
       const actionGeneration = this.#actionGenerations.get(client);
       const rejection = this.#dispatchRoundAction(
         seatId && actionGeneration ? { kind: 'human', seatId, actionGeneration } : undefined, message,
       );
       const reply: ActionAcknowledgement = rejection
-        ? { scope, requestId, roundId, result: 'rejected', code: rejection }
-        : { scope, requestId, roundId, result: 'accepted' };
+        ? { ...identity, result: 'rejected', code: rejection }
+        : { ...identity, result: 'accepted' };
       client.send(ACTION_ACKNOWLEDGEMENT_MESSAGE, reply);
       return;
     }
-    if (scope !== 'lobby') return;
-
-    this.expireDisconnectedSeats();
-    const code = await this.#applyLobbyAction(client, message);
-    const acknowledgement: ActionAcknowledgement = code
-      ? { scope: 'lobby', requestId, result: 'rejected', code }
-      : { scope: 'lobby', requestId, result: 'accepted' };
-    client.send(ACTION_ACKNOWLEDGEMENT_MESSAGE, acknowledgement);
+    traffic.pending++;
+    try {
+      this.expireDisconnectedSeats();
+      const code = await this.#applyLobbyAction(client, message);
+      if (traffic.closing || !this.#actionGenerations.has(client)) return;
+      const acknowledgement: ActionAcknowledgement = code
+        ? { ...identity, result: 'rejected', code }
+        : { ...identity, result: 'accepted' };
+      client.send(ACTION_ACKNOWLEDGEMENT_MESSAGE, acknowledgement);
+    } finally {
+      traffic.pending--;
+    }
   }
 
   #dispatchRoundAction(source: RoundActionSource | undefined, payload: unknown) {
@@ -593,7 +635,7 @@ export class ReactorRescueRoom extends Room<{ state: SynchronizedRoomState }> {
 
     // The local matchmaking listing counts live clients and in-flight reservations.
     const listing = await matchMaker.driver.findOne({ roomId: this.roomId });
-    if (!listing || !this.isHost(client)) return 'host-required';
+    if (!listing || !this.isHost(client) || this.#actionTraffic.get(client.sessionId)?.closing) return 'host-required';
     if (this.state.phase !== 'lobby') return 'wrong-phase';
     const humanCapacity = this.#humanCapacity(crewSize);
     if (humanCapacity < listing.clients || crewSize < this.state.crew.size) return 'capacity-below-occupancy';
@@ -615,6 +657,7 @@ export class ReactorRescueRoom extends Room<{ state: SynchronizedRoomState }> {
     this.#roundSummary = undefined;
     this.#seatsBySession.clear();
     this.#actionGenerations.clear();
+    this.#actionTraffic.clear();
     this.#disconnectedSeats.clear();
     this.#lobbyDeadline = undefined;
     this.#releaseRoomCode();

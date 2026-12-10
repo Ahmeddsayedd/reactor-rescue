@@ -12,6 +12,7 @@ const specialties: Record<PlayerRole, string> = {
 };
 
 const rejectionMessages: Partial<Record<ActionRejectionCode, string>> = {
+  'rate-limited': 'Too many actions. Wait a moment and try again.',
   'role-unavailable': 'That specialty was taken. Choose another.',
   'role-required': 'Choose a specialty before marking yourself ready.',
   'host-required': 'Only the current host can make that change.',

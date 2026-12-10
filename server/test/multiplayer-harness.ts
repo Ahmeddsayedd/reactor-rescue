@@ -12,9 +12,9 @@ export function sendGameplayAction<State, Action extends { scope?: string }>(roo
     : action);
 }
 
-export async function startMultiplayerHarness(roomTypes: Record<string, new () => ServerRoom>) {
+export async function startMultiplayerHarness(roomTypes: Record<string, new () => ServerRoom>, trafficNow?: () => number) {
   if (serverActive) throw new Error('Close the active multiplayer harness before starting another in this worker');
-  const { httpServer, gameServer, listen, stop } = createMultiplayerServer();
+  const { httpServer, gameServer, listen, stop } = createMultiplayerServer(undefined, trafficNow);
   serverActive = true;
   const registeredRooms: string[] = [];
   const leaveRooms: (() => Promise<number>)[] = [];

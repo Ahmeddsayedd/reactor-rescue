@@ -123,7 +123,8 @@ it('schedules bots on even ticks in seat order through the common dispatcher, in
 }, 10_000);
 
 it('wins a full round with one human Engineer and one bot Operator through gameplay actions', async () => {
-  const harness = await startMultiplayerHarness({});
+  let now = 0;
+  const harness = await startMultiplayerHarness({}, () => now);
   const decisions = vi.spyOn(botPolicy, 'decideBotAction');
   const score = vi.spyOn(teamScore, 'calculateTeamScoreBreakdown');
   try {
@@ -143,8 +144,10 @@ it('wins a full round with one human Engineer and one bot Operator through gamep
       expect(await sendActions(host, { scope: 'round', roundId, requestId, intent }))
         .toEqual([expect.objectContaining({ result: 'accepted' })]);
     };
+    now = 1_000;
     timer.tick(1_000);
     await send('cooperate', { kind: 'request-coordinated-repair' });
+    now = 2_000;
     timer.tick(1_000);
     expect(await waitForRoomState(host, (state) => state.cooperationComplete)).toMatchObject({
       elapsedTicks: 2, energy: 60, integrity: 100,
@@ -152,6 +155,7 @@ it('wins a full round with one human Engineer and one bot Operator through gamep
     expect(decisions.mock.results[0]?.value?.action.intent.kind).toBe('confirm-coordinated-repair');
 
     for (let tick = 3; tick < 180; tick++) {
+      now = tick * 1_000;
       timer.tick(1_000);
       if (tick % 10 === 5) {
         await send(`route-${tick}`, { kind: 'route-power' });
@@ -874,7 +878,8 @@ it('ends an unattended human crew at meltdown and clears pending requests and th
 });
 
 it('wins with distinct-seat repair and ends a separate stable round without cooperation at the deadline', async () => {
-  const harness = await startMultiplayerHarness({});
+  let now = 0;
+  const harness = await startMultiplayerHarness({}, () => now);
   try {
     const host = await harness.createRoom<SynchronizedRoomState>(REACTOR_RESCUE_ROOM, twoSeats);
     const guest = await harness.joinRoom<SynchronizedRoomState>(host.roomId);
@@ -904,6 +909,7 @@ it('wins with distinct-seat repair and ends a separate stable round without coop
     }
 
     for (let tick = 1; tick <= 179; tick++) {
+      now += 1_000;
       winningTimer.tick(1_000);
       soloTimer.tick(1_000);
       if (tick % 10 === 5) await Promise.all([stabilize(host, winningRoundId, tick), stabilize(solo, soloRoundId, tick)]);
@@ -1001,7 +1007,8 @@ async function deliverScenarioStep(
 }
 
 it('replays a complete two-seat strategy and isolates cooperation and deadline resource failures', async () => {
-  const harness = await startMultiplayerHarness({});
+  let now = 0;
+  const harness = await startMultiplayerHarness({}, () => now);
   try {
     async function launchScenario(options: ReactorScenarioOptions) {
       const engineer = await harness.createRoom<SynchronizedRoomState>(REACTOR_RESCUE_ROOM, twoSeats);
@@ -1045,6 +1052,7 @@ it('replays a complete two-seat strategy and isolates cooperation and deadline r
     expect(comparable(winner)).toEqual(comparable(replay));
 
     for (let tick = 1; tick <= 180; tick++) {
+      now += 1_000;
       await Promise.all(scenarios.map(async (scenario) => {
         scenario.timer.tick(1_000);
         for (const [index, step] of scenario.steps.entries()) {
@@ -1094,7 +1102,8 @@ it('replays a complete two-seat strategy and isolates cooperation and deadline r
 }, 10_000);
 
 it('isolates scores, requests, and telemetry across a victory, defeat, and another launch in the same room', async () => {
-  const harness = await startMultiplayerHarness({});
+  let now = 0;
+  const harness = await startMultiplayerHarness({}, () => now);
   try {
     const engineer = await harness.createRoom<SynchronizedRoomState>(REACTOR_RESCUE_ROOM, twoSeats);
     const operator = await harness.joinRoom<SynchronizedRoomState>(engineer.roomId);
@@ -1155,6 +1164,7 @@ it('isolates scores, requests, and telemetry across a victory, defeat, and anoth
     steps.push(lateCool, lateRepair);
     const scenario = { room, clients, roundId: first.roundId };
     for (let tick = 1; tick <= 180; tick++) {
+      now += 1_000;
       first.timer.tick(1_000);
       for (const [index, step] of steps.entries()) {
         if (step.tick === tick) await deliverScenarioStep(scenario, step, index);
@@ -1203,6 +1213,7 @@ it('isolates scores, requests, and telemetry across a victory, defeat, and anoth
     expect(room.state).toMatchObject({ temperature: 29, energy: 76, integrity: 100 });
 
     for (let tick = 1; tick <= 59; tick++) second.timer.tick(1_000);
+    now += 59_000;
     expect(room.state).toMatchObject({ phase: 'active', elapsedTicks: 59, temperature: 98, energy: 17 });
     const currentRound = { scope: 'round', roundId: second.roundId } as const;
     expect(await sendActions(engineer,

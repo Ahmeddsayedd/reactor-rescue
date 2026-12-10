@@ -5,6 +5,7 @@ import {
 } from '../../shared/src/multiplayer.ts';
 
 const messages: Record<ConnectionErrorCode, string> = {
+  'rate-limited': 'Too many connection attempts. Wait a moment and try again.',
   'protocol-incompatible': 'This game version is out of date. Refresh the page and try again.',
   'invalid-room-code': 'This invite has an invalid room code. Ask the host for a new link.',
   'identity-claim-not-allowed': 'The server assigns your seat. Refresh the page and try again.',
@@ -27,6 +28,8 @@ export class ConnectionFailure extends Error {
 
 export function classifyConnectionCode(code: unknown): ConnectionErrorCode {
   switch (code) {
+    case 429:
+      return 'rate-limited';
     case PROTOCOL_INCOMPATIBLE_MATCHMAKE_CODE:
       return 'protocol-incompatible';
     case IDENTITY_CLAIM_MATCHMAKE_CODE:

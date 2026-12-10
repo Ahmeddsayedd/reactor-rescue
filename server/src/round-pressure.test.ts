@@ -58,7 +58,8 @@ const scenarios = [
 ] as const;
 
 it.each(scenarios)('records round pressure for $name', async ({ name, seats, humans, policy, final }) => {
-  const harness = await startMultiplayerHarness({});
+  let now = 0;
+  const harness = await startMultiplayerHarness({}, () => now);
   const dispatch = vi.spyOn(dispatcher, 'dispatchRoundAction');
   try {
     const host = await harness.createRoom<SynchronizedRoomState>(REACTOR_RESCUE_ROOM, {
@@ -90,6 +91,7 @@ it.each(scenarios)('records round pressure for $name', async ({ name, seats, hum
     let cooledAt = -4;
     let repairedAt = -5;
     for (let tick = 1; tick <= 180 && state.phase === 'active'; tick++) {
+      now += 1_000;
       timer.tick(1_000);
       if (state.phase !== 'active') break;
       if (policy !== 'idle' && policy !== 'confirm-only' && !(policy === 'skip-malfunction' && tick >= 40 && tick <= 49)) {

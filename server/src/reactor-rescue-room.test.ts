@@ -196,10 +196,11 @@ it('rejects new and reserved joins at the deadline before the next room patch', 
     await vi.waitFor(() => expect(room.state.crew.size).toBe(0));
     room.patchRate = null;
     now = LOBBY_EXPIRATION_MS;
-    await expect(harness.joinRoom(host.roomId))
-      .rejects.toMatchObject({ code: ADMISSION_UNAVAILABLE_MATCHMAKE_CODE });
-    await expect(new Client(harness.origin).consumeSeatReservation(reservation))
-      .rejects.toMatchObject({ code: ADMISSION_UNAVAILABLE_MATCHMAKE_CODE });
+    await Promise.all([
+      expect(harness.joinRoom(host.roomId)).rejects.toMatchObject({ code: ADMISSION_UNAVAILABLE_MATCHMAKE_CODE }),
+      expect(new Client(harness.origin).consumeSeatReservation(reservation))
+        .rejects.toMatchObject({ code: ADMISSION_UNAVAILABLE_MATCHMAKE_CODE }),
+    ]);
     expect(room.state.crew.size).toBe(0);
 
     const expired = await fetch(`${harness.origin}/room-code?code=${state.roomCode}`);

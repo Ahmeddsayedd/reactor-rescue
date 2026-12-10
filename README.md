@@ -19,6 +19,8 @@ The [browser connection adapter](client/src/room-connection.ts) defaults to that
 
 See the [command reference](CLAUDE.md#commands) and [repository layout](CLAUDE.md#repository-layout) for development and testing.
 
+The [browser multiplayer suite](docs/browser-testing.md) exercises the built app and authoritative server in independent browser contexts.
+
 ## Invite links
 
 The [public multiplayer preview](https://reactor-rescue.onrender.com) launched on Render Free at revision `b7c15a0`. On November 30, 2026, HTTPS `GET /health` returned HTTP 200 and `{"status":"ok"}`. One Colyseus SDK client created a room and a second joined by code. Both connected over WSS and received the same roster and role update. The test room's code expired after both clients disconnected. See [hosted verification](docs/render-hosting.md#public-transport-preview).

@@ -20,7 +20,7 @@ Use Node.js 24 from [.nvmrc](.nvmrc) and the committed [lockfile](package-lock.j
 
 ## H4 and H4b · PR checks and green main
 
-[Project validation](.github/workflows/ci.yml) runs on PRs and pushes to `main`. On Ubuntu it installs from the lockfile, enables the Docker evaluation smoke tests, runs `npm run check`, and builds the project. This catches changes that work in a developer's existing install but fail in a clean environment.
+[Project validation](.github/workflows/ci.yml) runs on PRs and pushes to `main`. On Ubuntu it installs from the lockfile, enables the Docker evaluation smoke tests, runs `npm run check`, and builds the project. It also runs the [browser multiplayer journeys](docs/browser-testing.md) with Chromium and retains failure screenshots.
 Verify the PR head SHA alongside Project validation, Dependency audit, Secret scanning, and Commit validation. A check on an earlier head cannot validate the current PR.
 For H4b, the sampled default-branch head `b032d1637c89c63931dd5296466bbd24529e2772` had successful CI and Security push runs. The official automatic check reads the latest completed default-branch workflow conclusion. The direct CI link identifies the build-and-test job on that head. [Main CI](https://github.com/Ahmeddsayedd/reactor-rescue/actions/runs/48182052159) · [Main Security](https://github.com/Ahmeddsayedd/reactor-rescue/actions/runs/48182052008).
 

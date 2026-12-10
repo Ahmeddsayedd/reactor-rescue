@@ -36,3 +36,15 @@ jobs:
         run: npm run check
       - name: Build project
         run: npm run build
+      - name: Install Chromium headless shell
+        run: npx playwright install --with-deps --only-shell chromium
+      - name: Run browser multiplayer journeys
+        run: npm run test:browser
+      - name: Retain browser failure screenshots
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: browser-test-results
+          path: test-results/
+          if-no-files-found: ignore
+          retention-days: 7

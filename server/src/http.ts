@@ -1,11 +1,11 @@
 import { once } from 'node:events';
 import { createServer, type RequestListener } from 'node:http';
 import { createRouter, matchMaker, Server, ServerError } from '@colyseus/core';
-import { WebSocketTransport } from '@colyseus/ws-transport';
 import { HEALTH_PATH } from '../../shared/src/health.ts';
-import { ADMISSION_UNAVAILABLE_MATCHMAKE_CODE, REACTOR_RESCUE_ROOM } from '../../shared/src/multiplayer.ts';
+import { ADMISSION_UNAVAILABLE_MATCHMAKE_CODE, REACTOR_RESCUE_ROOM, RECONNECT_SUBPROTOCOL } from '../../shared/src/multiplayer.ts';
 import { ROOM_CODE_PATH } from '../../shared/src/room-code.ts';
 import { ReactorRescueRoom } from './reactor-rescue-room.ts';
+import { ReconnectionTransport } from './reconnection-transport.ts';
 import { RoomCodes } from './room-codes.ts';
 
 function requestPath(url: string | undefined) {
@@ -29,7 +29,11 @@ const handleHttpRequest: RequestListener = (request, response) => {
 
 async function reserveReactorSeat(request: Request) {
   if (request.method !== 'POST') return;
-  const roomId = /^\/matchmake\/joinById\/([\w-]+)$/.exec(new URL(request.url).pathname)?.[1];
+  const path = new URL(request.url).pathname;
+  if (path.startsWith('/matchmake/reconnect/')) {
+    return Response.json({ code: 403, error: 'reconnection-unavailable' }, { status: 403 });
+  }
+  const roomId = /^\/matchmake\/joinById\/([\w-]+)$/.exec(path)?.[1];
   if (!roomId) return;
   const room = matchMaker.getLocalRoomById(roomId);
   if (!(room instanceof ReactorRescueRoom)) return;
@@ -42,6 +46,8 @@ async function reserveReactorSeat(request: Request) {
   }
 
   try {
+    // Let Colyseus release expired holds before the synchronous admission check.
+    room.expireDisconnectedSeats();
     await ReactorRescueRoom.onAuth('', options);
     const listing = await matchMaker.driver.findOne({ roomId });
     if (!listing || matchMaker.getLocalRoomById(roomId) !== room) {
@@ -63,9 +69,15 @@ export function createMultiplayerServer(serveClient?: RequestListener) {
   let shutdown: Promise<void> | undefined;
   let stopping = false;
   const gameServer = new Server({
-    transport: new WebSocketTransport({
+    transport: new ReconnectionTransport({
       server: httpServer,
-      beforeUpgrade: () => stopping ? new Response(null, { status: 503 }) : undefined,
+      handleProtocols: (protocols) => protocols.has(RECONNECT_SUBPROTOCOL) ? RECONNECT_SUBPROTOCOL : false,
+      beforeUpgrade: (request) => {
+        if (stopping) return new Response(null, { status: 503 });
+        if (new URL(request.url, 'http://server').searchParams.has('reconnectionToken')) {
+          return new Response(null, { status: 403 });
+        }
+      },
     }),
     gracefullyShutdown: false,
     greet: false,

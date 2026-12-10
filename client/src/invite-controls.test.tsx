@@ -341,15 +341,17 @@ it('reflects synchronized bot ownership, readiness and a successful host launch'
 
 it('renders snapshot countdowns, exact resources, exposure, repair and incidents only during play', () => {
   const state = new SynchronizedRoomState({ phase: 'lobby', durationTicks: 180 });
-  const render = () => renderEntry('/', {
-    status: 'connected', roomId: 'room', state: { ...state.toJSON(), orderedSeatIds: [] },
+  const render = (seatId?: string) => renderEntry('/', {
+    status: 'connected', roomId: 'room', seatId, state: { ...state.toJSON(), orderedSeatIds: [] },
   });
   expect(render()).not.toContain('Reactor dashboard');
 
   state.phase = 'active';
   expect(render()).toContain('>03:00</strong>');
   expect(render()).toContain('No active incident');
-  expect(render()).toContain('Pending request');
+  expect(render()).toContain('Required to win: Coordinated repair');
+  expect(render()).toContain('Request needed');
+  expect(render()).toContain('have a different crew seat confirm it');
 
   state.elapsedTicks = 121;
   state.temperature = 80;
@@ -370,6 +372,9 @@ it('renders snapshot countdowns, exact resources, exposure, repair and incidents
   expect(active).toContain('3 consecutive ticks');
   expect(active).toContain('Awaiting confirmation');
   expect(active).toContain('Requested by Alex.');
+  expect(active).toContain('Use Assist coordinated repair');
+  expect(render('crew')).toContain('Ask another crew seat to confirm.');
+  expect(render('crew')).not.toContain('Use Assist coordinated repair');
   expect(active).toContain('through round tick 129');
   expect(active).toContain('Structural instability');
   expect(active).not.toContain('00:00 remaining');
@@ -378,7 +383,8 @@ it('renders snapshot countdowns, exact resources, exposure, repair and incidents
   state.cooperationComplete = true;
   state.coordinatedRepairRequest = undefined;
   expect(render()).toContain('00:04 remaining');
-  expect(render()).toContain('>Complete</dd>');
+  expect(render()).toContain('Complete</p>');
+  expect(render()).not.toContain('Use Assist coordinated repair');
 
   state.phase = 'ended';
   expect(render()).toContain('Round ended.');

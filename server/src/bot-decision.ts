@@ -58,7 +58,9 @@ export function decideBotAction(
   }
 
   const repairRequest = simulation.cooperation.request;
-  if (repairRequest && !getCoordinatedRepairConfirmationRejection(simulation, seatId, repairRequest.id)) {
+  // Bots can assist a human request or open one for a human to confirm.
+  if (repairRequest && crew.get(repairRequest.requestingSeatId)?.isBot === false
+    && !getCoordinatedRepairConfirmationRejection(simulation, seatId, repairRequest.id)) {
     return candidate({ kind: 'confirm-coordinated-repair', cooperationRequestId: repairRequest.id }, 'urgent');
   }
 

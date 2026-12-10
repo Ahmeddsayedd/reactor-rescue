@@ -72,7 +72,8 @@ it.each([true, false])('dispatches the same Technician repair when isBot is %s',
 });
 
 it('orders the eligible actions as conditions change', () => {
-  const { simulation, decide } = fixture(90, 'commander', true, 12);
+  const { state, simulation, decide } = fixture(90, 'commander', true, 12);
+  state.crew.set('human', new CrewSeatState({ connected: true, role: 'engineer' }));
   const pending = { id: 'human-request', requestingSeatId: 'human', lastEligibleTick: 10 };
   simulation.cooperation = { complete: false, request: pending };
   simulation.shutdown.request = pending;
@@ -154,6 +155,17 @@ it('arms shutdown from 90 even at zero energy and respects its one-use restricti
   expect(decide()?.action.intent.kind).toBe('arm-emergency-shutdown');
   simulation.shutdown.used = true;
   expect(decide()).toBeUndefined();
+});
+
+it('leaves a bot-opened coordinated repair for a human and still manages resources', () => {
+  const { state, simulation, decide } = fixture(65, 'engineer', true, 70);
+  state.crew.set('requester', new CrewSeatState({ isBot: true, role: 'operator' }));
+  simulation.cooperation.complete = false;
+  simulation.cooperation.request = { id: 'repair', requestingSeatId: 'requester', lastEligibleTick: 10 };
+  expect(decide()?.action.intent).toEqual({ kind: 'cool' });
+  expect(simulation.cooperation.complete).toBe(false);
+  state.crew.get('requester')!.isBot = false;
+  expect(decide()?.action.intent).toEqual({ kind: 'confirm-coordinated-repair', cooperationRequestId: 'repair' });
 });
 
 it.each([true, false])('opens and completes both objectives with a human and bot (bot opens: %s)', (botOpens) => {

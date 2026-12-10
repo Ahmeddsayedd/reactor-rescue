@@ -708,6 +708,22 @@ h1 span {
   border-color: var(--danger);
 }
 
+.dashboard-objective {
+  grid-column: 1 / -1;
+  border-inline-start: 2px solid var(--cooperation);
+  padding-inline-start: var(--space-2);
+}
+
+.dashboard-objective p {
+  margin: 0;
+  color: var(--secondary-text);
+  font-size: 0.85rem;
+}
+
+.dashboard-objective strong {
+  color: var(--cooperation);
+}
+
 .dashboard-header-warning {
   margin: var(--space-1) 0 0;
   color: var(--danger-text);

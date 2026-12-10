@@ -75,11 +75,14 @@ it('schedules bots on even ticks in seat order through the common dispatcher, in
         scope: 'round', roundId, requestId: `bot:${roundId}:${bots[0]}:2`,
         intent: { kind: 'request-coordinated-repair' },
       }],
-      [{ kind: 'bot', seatId: bots[1] }, {
-        scope: 'round', roundId, requestId: `bot:${roundId}:${bots[1]}:2`,
-        intent: { kind: 'confirm-coordinated-repair', cooperationRequestId: `${roundId}:2` },
-      }],
     ]);
+    expect(await waitForRoomState(host, (state) => Boolean(state.coordinatedRepairRequest))).toMatchObject({
+      elapsedTicks: 2, cooperationComplete: false, energy: 68, integrity: 90,
+    });
+    expect(await sendActions(host, {
+      scope: 'round', roundId: roundId!, requestId: 'human-confirm',
+      intent: { kind: 'confirm-coordinated-repair', cooperationRequestId: `${roundId}:2` },
+    })).toEqual([expect.objectContaining({ result: 'accepted' })]);
     expect(await waitForRoomState(host, (state) => state.cooperationComplete)).toMatchObject({
       elapsedTicks: 2, temperature: 42, energy: 60, integrity: 100,
     });
@@ -336,11 +339,17 @@ it('retains configured bot seats and refills launch vacancies on the next launch
     expect(room.state.cooperationComplete).toBe(false);
     expect(decisions).not.toHaveBeenCalled();
     nextTimer.tick(1_000);
-    expect(room.state.cooperationComplete).toBe(true);
+    expect(room.state.cooperationComplete).toBe(false);
+    expect(room.state.coordinatedRepairRequest).toMatchObject({ requestingSeatId: configuredId });
     expect(decisions.mock.calls.map(([, , seatId, requestId]) => [seatId, requestId])).toEqual([
       [configuredId, `bot:${nextRoundId}:${configuredId}:2`],
       [nextFill?.[0], `bot:${nextRoundId}:${nextFill?.[0]}:2`],
     ]);
+    expect(await sendActions(host, {
+      scope: 'round', roundId: nextRoundId!, requestId: 'replay-confirm',
+      intent: { kind: 'confirm-coordinated-repair', cooperationRequestId: `${nextRoundId}:2` },
+    })).toEqual([expect.objectContaining({ result: 'accepted' })]);
+    expect(room.state.cooperationComplete).toBe(true);
     expect(scheduled).toHaveBeenCalledTimes(2);
   } finally {
     decisions.mockRestore();

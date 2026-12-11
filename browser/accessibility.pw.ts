@@ -1,21 +1,12 @@
-import { AxeBuilder } from '@axe-core/playwright';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { startDelayedWebSocket } from '../server/test/delayed-websocket.ts';
+import { noHorizontalOverflow, scan } from './accessibility-helpers.ts';
 import { origin } from './origin.ts';
 
 const button = (page: Page, name: string | RegExp) => page.getByRole('button', { name, exact: true });
 const heading = (page: Page, name: string) => page.getByRole('heading', { name, exact: true });
 const region = (page: Page, name: string) => page.getByRole('region', { name, exact: true });
 const announcement = (page: Page) => page.locator('[data-room-announcements][role="status"][aria-atomic="true"]');
-
-async function scan(page: Page, screen: string) {
-  await test.step(`Scan ${screen} with axe`, async () => {
-    const { violations } = await new AxeBuilder({ page }).analyze();
-    expect(violations.map(({ id, impact, nodes }) => ({
-      id, impact, targets: nodes.map(({ target }) => target),
-    })), `axe violations on ${screen}`).toEqual([]);
-  });
-}
 
 function luminance(color: string) {
   const channels = color.match(/\d+(?:\.\d+)?/g)?.slice(0, 3).map(Number);
@@ -70,10 +61,6 @@ async function operate(page: Page, name: string | RegExp, key = 'Enter') {
   await tabTo(page, button(page, name));
   await expect(button(page, name)).toBeEnabled();
   await page.keyboard.press(key);
-}
-
-async function noHorizontalOverflow(page: Page) {
-  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(page.viewportSize()!.width);
 }
 
 for (const viewport of [{ width: 1280, height: 720 }, { width: 360, height: 740 }]) {

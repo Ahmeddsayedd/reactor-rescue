@@ -4,7 +4,7 @@
 
 Reactor Rescue is a cooperative real-time browser game for SDM 2026. A crew of **2, 3, or 4 seats** (humans, or at least one human with bots) must stabilize a failing reactor and complete a coordinated repair before the round ends.
 
-The public link is a hosted preview. The latest recorded Render deployment is the earlier lobby and transport preview at `b7c15a0`. Use a [local production build](#production-build-and-startup) to try the current round, bot, and reconnect controls below. [Hosted verification and release history](docs/render-hosting.md#observed-public-run)
+The public game is hosted on Render. See the [public release report](docs/public-release.md) for the deployed revision and verification results.
 
 ## How to play
 
@@ -61,7 +61,7 @@ For a solo practice round, create a **2-seat room**, choose **Engineer**, select
 
 ## Instructor quick start
 
-1. Open the public preview and check [public health](https://reactor-rescue.onrender.com/health). Use the current production build locally if the preview only offers the lobby.
+1. Open the public game and check [public health](https://reactor-rescue.onrender.com/health). Allow about a minute for Render to wake if the service has been idle.
 2. Create a 2-seat room, join from an independent browser using the invite, choose Engineer and Operator, ready both seats and start. Request and assist coordinated repair from different seats, then maintain the reactor until **Mission results**. Compare the outcome and team score in both browsers.
 3. Reload one browser mid-round to check same-seat recovery. After results, select **Play Again** and verify that the crew returns to the lobby. For a bot demonstration, start a separate two-seat room with one human, try **Add bot** and **Remove**, then launch with the vacancy and assist a bot's request.
 
@@ -132,4 +132,5 @@ On SIGINT or SIGTERM, the server stops accepting connections, drains the Colyseu
 - [Game architecture](docs/game-architecture.md) describes the authoritative rules and room lifecycle.
 - [HARNESS.md](HARNESS.md) explains the engineering checks and evaluation evidence.
 - [Grading readiness](docs/grading-readiness.md) records the official self-check and instructor playtest criteria.
+- [Public release verification](docs/public-release.md) records the current deployment evidence and owner release checks.
 - [Render hosting](docs/render-hosting.md) and [deployment recovery](docs/deployment-recovery.md) cover release verification and rollback.

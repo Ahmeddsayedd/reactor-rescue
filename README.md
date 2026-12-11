@@ -43,7 +43,7 @@ Open the URL printed by the server, normally `http://127.0.0.1:3000`. Keep `dist
 
 ## Server runtime
 
-For owner-operated public playtest setup and live verification, see [Render hosting](docs/render-hosting.md).
+For owner-operated public playtest setup and live verification, see [Render hosting](docs/render-hosting.md). For an unhealthy release, use the [deployment recovery runbook](docs/deployment-recovery.md).
 
 | Variable | Default | Accepted values |
 | --- | --- | --- |

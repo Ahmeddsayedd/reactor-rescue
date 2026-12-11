@@ -1,5 +1,7 @@
 # SDM 2026 grading readiness
 
+For the submission candidate, see the [official grading verification on 4388a33](official-grading-verification.md).
+
 Snapshot from December 6, 2026 for [issue #108](https://github.com/Ahmeddsayedd/reactor-rescue/issues/108), with project `main` at `8e236b4623499dcf6c48f7aaf71e4c64d980c5e1`. The unchanged official self-check returned **82/100 automatic points** on a repeat run. H8 has an implemented guardrail that this revision missed. H9 and H10 remain open, and instructor playtesting is pending.
 
 ## Official inputs and invocation

@@ -1,0 +1,214 @@
+[
+  {
+    "repo": "Ahmeddsayedd/reactor-rescue",
+    "url": "https://reactor-rescue.onrender.com/",
+    "report": {
+      "total": 98,
+      "max": 100,
+      "checks": [
+        {
+          "area": "Harness",
+          "id": "H1",
+          "title": "CLAUDE.md with the required sections",
+          "max": 7,
+          "got": 7,
+          "detail": "5/5 sections; 73 non-empty lines (40 needed for the last point)"
+        },
+        {
+          "area": "Harness",
+          "id": "H2",
+          "title": "AGENTS.md points to CLAUDE.md",
+          "max": 2,
+          "got": 2,
+          "detail": "ok"
+        },
+        {
+          "area": "Harness",
+          "id": "H3",
+          "title": "dev, test and check scripts",
+          "max": 4,
+          "got": 4,
+          "detail": "found: dev, test, check (in package.json)"
+        },
+        {
+          "area": "Harness",
+          "id": "H4",
+          "title": "CI workflow runs on pull requests",
+          "max": 4,
+          "got": 4,
+          "detail": "on PRs: .github/workflows/ci.yml, .github/workflows/guardrails.yml, .github/workflows/human-acceptance.yml, .github/workflows/security.yml"
+        },
+        {
+          "area": "Harness",
+          "id": "H4b",
+          "title": "latest CI run on the default branch is green",
+          "max": 3,
+          "got": 3,
+          "detail": "Security: success (2026-12-11T23:29:49Z)"
+        },
+        {
+          "area": "Harness",
+          "id": "H5",
+          "title": "main is protected: PRs only, CI required",
+          "max": 5,
+          "got": 5,
+          "detail": "pull request rule: yes; required status checks: yes"
+        },
+        {
+          "area": "Harness",
+          "id": "H6",
+          "title": "issue and pull request templates",
+          "max": 3,
+          "got": 3,
+          "detail": "issue templates: 2; PR template: .github/pull_request_template.md"
+        },
+        {
+          "area": "Harness",
+          "id": "H7",
+          "title": "at least two agent skills or commands",
+          "max": 5,
+          "got": 5,
+          "detail": ".claude/skills/implement-game-rule/SKILL.md, .claude/skills/prepare-pr/SKILL.md, .claude/skills/start-issue/SKILL.md"
+        },
+        {
+          "area": "Harness",
+          "id": "H8",
+          "title": "an automatic guardrail",
+          "max": 4,
+          "got": 4,
+          "detail": "commit check in CI"
+        },
+        {
+          "area": "Harness",
+          "id": "H9",
+          "title": "at least three agent evals with a check",
+          "max": 5,
+          "got": 5,
+          "detail": "3 task(s), 3 with a check script: game-rule, issue-start, prepare-pr"
+        },
+        {
+          "area": "Harness",
+          "id": "H10",
+          "title": "HARNESS.md report with links to real catches",
+          "max": 4,
+          "got": 4,
+          "detail": "87 non-empty lines; 10 link(s) to PRs or CI runs"
+        },
+        {
+          "area": "Harness",
+          "id": "H11",
+          "title": "security check on every pull request",
+          "max": 4,
+          "got": 4,
+          "detail": "in PR workflows: npm audit, gitleaks"
+        },
+        {
+          "area": "Way of working",
+          "id": "W1",
+          "title": "100+ issues, with a label and a \"Done when\" checklist",
+          "max": 6,
+          "got": 6,
+          "detail": "110 issues; 110 (100%) with a label and a checklist"
+        },
+        {
+          "area": "Way of working",
+          "id": "W2",
+          "title": "60+ merged pull requests that close an issue",
+          "max": 5,
+          "got": 5,
+          "detail": "108 merged PRs; 108 (100%) with \"Closes #N\""
+        },
+        {
+          "area": "Way of working",
+          "id": "W3",
+          "title": "branch names <type>/<issue>-<description>",
+          "max": 3,
+          "got": 3,
+          "detail": "106 of 108 merged PRs (98%)"
+        },
+        {
+          "area": "Way of working",
+          "id": "W4",
+          "title": "Conventional Commits with an issue reference",
+          "max": 5,
+          "got": 5,
+          "detail": "117 commits on the default branch: 99% conventional, 99% reference an issue"
+        },
+        {
+          "area": "Way of working",
+          "id": "W5",
+          "title": "AI co-authored commits",
+          "max": 2,
+          "got": 1,
+          "detail": "25 of 117 commits (21%) have a Co-Authored-By trailer"
+        },
+        {
+          "area": "Way of working",
+          "id": "W6",
+          "title": "GitHub Project: issues, the required statuses, the human QA gate",
+          "max": 6,
+          "got": 6,
+          "detail": "\"Reactor Rescue - SDM 2026\": 110 of 110 issues (100%); all required statuses; 3 statuses in use; CLAUDE.md QA/Accepted rule: yes"
+        },
+        {
+          "area": "Way of working",
+          "id": "W7",
+          "title": "commits on three or more days",
+          "max": 3,
+          "got": 3,
+          "detail": "9 day(s): 2026-11-29, 2026-11-30, 2026-12-03, 2026-12-05, 2026-12-06, 2026-12-07, 2026-12-08, 2026-12-10, 2026-12-11"
+        },
+        {
+          "area": "Game",
+          "id": "G1",
+          "title": "the game is online and /health answers",
+          "max": 7,
+          "got": 7,
+          "detail": "https://reactor-rescue.onrender.com/: page 200, /health 200"
+        },
+        {
+          "area": "Game",
+          "id": "G2",
+          "title": "README: how to play, players, controls",
+          "max": 3,
+          "got": 2,
+          "detail": "\"How to play\" heading: yes"
+        },
+        {
+          "area": "Game",
+          "id": "G3",
+          "title": "a real-time multiplayer library",
+          "max": 3,
+          "got": 3,
+          "detail": "@colyseus/sdk"
+        },
+        {
+          "area": "Game",
+          "id": "G4",
+          "title": "test files for the game rules",
+          "max": 3,
+          "got": 3,
+          "detail": "53 test file(s)"
+        },
+        {
+          "area": "Game",
+          "id": "G5",
+          "title": "bots can fill empty seats",
+          "max": 4,
+          "got": 4,
+          "detail": "README mentions bots: yes; bot source files: evals/game-rule/fixture/server/src/bot-decision.ts, server/src/bot-decision.test.ts, server/src/bot-decision.ts"
+        }
+      ]
+    },
+    "final": {
+      "auto": 68.6,
+      "quality": null,
+      "final": null,
+      "grade": null,
+      "gradeRange": [
+        3,
+        5
+      ]
+    }
+  }
+]

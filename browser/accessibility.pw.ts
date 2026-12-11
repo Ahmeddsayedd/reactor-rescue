@@ -246,8 +246,12 @@ test('accessibility during automatic connection recovery', async ({ page }) => {
     await page.keyboard.press('Home');
     await operate(page, 'Create room');
     await expect(heading(page, 'Crew lobby')).toBeFocused();
+    // Admission can reveal the lobby before the delayed seat snapshot.
+    await expect(button(page, /^Engineer /)).toBeEnabled();
     await operate(page, /^Engineer /);
+    await expect(button(page, 'Ready')).toBeEnabled();
     await operate(page, 'Ready');
+    await expect(button(page, 'Start round')).toBeEnabled();
     await operate(page, 'Start round');
     await expect(heading(page, 'Reactor dashboard')).toBeFocused();
 

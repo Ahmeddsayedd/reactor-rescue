@@ -30,7 +30,7 @@ With 60 ms per direction, the SDK test drops the guest's existing TCP connection
 
 The production scheduler advances the round to a terminal result which both clients compare with the authoritative summary. The host replays with the same invite, launches a fresh round and receives synchronized state. A previous-round request receives `wrong-round` and leaves the new round unchanged. No production defects were reproduced. Changes are confined to the test harness and coverage.
 
-In the Windows Playwright run using installed Chrome 158.0.8127.108, the browser restored usable controls 850 ms after the relay resumed at 60 ms per direction. The test also verified the reconnect announcement, stale telemetry and withheld controls during the interruption, then focus and usable controls after synchronization. The browser uses the normal live round clock.
+In three focused Playwright runs using Chrome 158.0.8127.108 on Windows, the browser restored usable controls 870–1,134 ms after the relay resumed at 60 ms per direction. The test verifies the reconnect announcement, stale telemetry and withheld controls during the interruption, then focus and usable controls after synchronization. The browser uses the normal live round clock. The setup waits for confirmed seat and lobby actions to become available before keyboard traversal, since delayed snapshots can arrive after the lobby heading.
 
 ## Local concurrency envelope
 

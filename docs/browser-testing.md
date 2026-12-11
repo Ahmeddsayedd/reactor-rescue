@@ -42,7 +42,7 @@ Run `npm run test:browser -- --grep accessibility` after building to exercise th
 
 At 1280 × 720 and 360 × 740, the keyboard journeys check Tab and Shift+Tab order, Space and Enter activation, focus visibility and contrast, and focus placement on launch, results and replay. They exercise labeled entry forms, bot management, a server-rejected display name, unavailable controls, role selection and readiness. During play they check accessible telemetry, text for critical heat and the mandatory repair, live-region updates, reload restoration and reduced-motion styles. A separate transport interruption checks the reconnect announcement, stale readings, withheld controls and focus after restoration. The expired-session gameplay journey checks the unavailable announcement and keyboard return to room entry.
 
-The axe scans run on entry with an invalid code, lobby with a rejected name, active gameplay and defeat results at both viewports. The browser also checks representative solid-color pairs for input text, the input boundary and the focus outline.
+The axe scans run on entry with an invalid code, lobby with a rejected name, active gameplay and defeat results at both viewports. The browser also checks representative solid-color pairs for input text, the input boundary and the focus outline. Automatic recovery uses the local TCP relay to add 60 ms per direction to the game WebSocket and interrupt it until the reconnecting UI appears. The test logs elapsed time from resuming the relay to restored, usable controls. [Network resilience profiles and SDK results](network-resilience.md).
 
 ### Findings and corrections
 

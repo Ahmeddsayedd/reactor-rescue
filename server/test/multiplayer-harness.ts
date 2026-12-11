@@ -6,13 +6,21 @@ import { createMultiplayerServer } from '../src/http.ts';
 let serverActive = false;
 const actionGenerations = new WeakMap<object, string>();
 
+export function getActionGeneration(room: object) {
+  return actionGenerations.get(room);
+}
+
 export function sendGameplayAction<State, Action extends { scope?: string }>(room: Room<unknown, State>, action: Action) {
   room.send(ACTION_MESSAGE, action.scope === 'round'
     ? { actionGeneration: actionGenerations.get(room), ...action }
     : action);
 }
 
-export async function startMultiplayerHarness(roomTypes: Record<string, new () => ServerRoom>, trafficNow?: () => number) {
+export async function startMultiplayerHarness(
+  roomTypes: Record<string, new () => ServerRoom>,
+  trafficNow?: () => number,
+  makeClient = (origin: string) => new Client(origin),
+) {
   if (serverActive) throw new Error('Close the active multiplayer harness before starting another in this worker');
   const { httpServer, gameServer, listen, stop } = createMultiplayerServer(undefined, trafficNow);
   serverActive = true;
@@ -50,7 +58,7 @@ export async function startMultiplayerHarness(roomTypes: Record<string, new () =
 
     async function connect<State>(join: (client: Client) => Promise<Room<unknown, State>>) {
       if (closing) throw new Error('The multiplayer harness is closing');
-      const room = await join(new Client(origin));
+      const room = await join(makeClient(origin));
       room.onMessage<string>(ACTION_GENERATION_MESSAGE, (generation) => actionGenerations.set(room, generation));
       if (closing) {
         await room.leave();

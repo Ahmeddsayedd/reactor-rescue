@@ -132,4 +132,5 @@ On SIGINT or SIGTERM, the server stops accepting connections, drains the Colyseu
 - [Game architecture](docs/game-architecture.md) describes the authoritative rules and room lifecycle.
 - [HARNESS.md](HARNESS.md) explains the engineering checks and evaluation evidence.
 - [Grading readiness](docs/grading-readiness.md) records the official self-check and instructor playtest criteria.
+- [Public release verification](docs/public-release.md) records the current deployment evidence and owner release checks.
 - [Render hosting](docs/render-hosting.md) and [deployment recovery](docs/deployment-recovery.md) cover release verification and rollback.

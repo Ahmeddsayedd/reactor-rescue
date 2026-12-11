@@ -95,12 +95,11 @@ export function LobbyControls({ room, localSeatId, connection, onAction }: Lobby
             const selected = localSeat?.role === role;
             const occupiedBy = Object.entries(room.crew).find(([id, seat]) => id !== localSeatId && seat.role === role)?.[1];
             return <FocusableButton key={role} type="button" className="lobby-role-choice"
-              aria-labelledby={`specialty-${role}`} aria-describedby={`bonus-${role} availability-${role}`}
               aria-pressed={selected} disabled={locked || selected || !!occupiedBy}
               onClick={() => submit({ kind: 'select-role', role })}>
-              <strong id={`specialty-${role}`}>{roleLabels[role]}</strong>
-              <span className="lobby-role-bonus" id={`bonus-${role}`}>{specialties[role]}</span>
-              <span className="lobby-role-availability" id={`availability-${role}`}>
+              <strong>{roleLabels[role]}</strong>
+              <span className="lobby-role-bonus">{specialties[role]}</span>
+              <span className="lobby-role-availability">
                 {selected ? 'Your specialty' : occupiedBy ? `Taken by ${occupiedBy.displayName}` : 'Available'}
               </span>
             </FocusableButton>;

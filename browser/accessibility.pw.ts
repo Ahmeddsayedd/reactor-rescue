@@ -1,5 +1,6 @@
 import { AxeBuilder } from '@axe-core/playwright';
 import { expect, test, type Locator, type Page } from '@playwright/test';
+import { startDelayedWebSocket } from '../server/test/delayed-websocket.ts';
 import { origin } from './origin.ts';
 
 const button = (page: Page, name: string | RegExp) => page.getByRole('button', { name, exact: true });
@@ -228,40 +229,50 @@ for (const viewport of [{ width: 1280, height: 720 }, { width: 360, height: 740 
 }
 
 test('accessibility during automatic connection recovery', async ({ page }) => {
-  // Keep the native transport and close it on demand. No protocol data is read.
-  await page.addInitScript(() => {
-    window.WebSocket = class extends WebSocket {
-      constructor(url: string | URL, protocols?: string | string[]) {
-        super(url, protocols);
-        window.addEventListener('test-drop-connection', () => this.close(), { once: true });
-      }
-    };
-  });
-  await page.goto(origin());
-  await tabTo(page, page.getByRole('combobox', { name: 'Crew size' }));
-  await page.keyboard.press('Home');
-  await operate(page, 'Create room');
-  await expect(heading(page, 'Crew lobby')).toBeFocused();
-  await operate(page, /^Engineer /);
-  await operate(page, 'Ready');
-  await operate(page, 'Start round');
-  await expect(heading(page, 'Reactor dashboard')).toBeFocused();
-
-  const status = page.locator('.connection-status[role="status"][aria-atomic="true"]');
-  await page.context().setOffline(true);
+  const relay = await startDelayedWebSocket(origin(), [60]);
   try {
-    await page.evaluate(() => window.dispatchEvent(new Event('test-drop-connection')));
+    // Keep the native transport and subprotocol negotiation. HTTP stays direct.
+    await page.addInitScript(({ server, port }) => {
+      window.WebSocket = class extends WebSocket {
+        constructor(url: string | URL, protocols?: string | string[]) {
+          const endpoint = new URL(url);
+          if (endpoint.protocol === 'ws:' && endpoint.host === server) endpoint.port = port;
+          super(endpoint, protocols);
+        }
+      };
+    }, { server: new URL(origin()).host, port: new URL(relay.origin).port });
+    await page.goto(origin());
+    await tabTo(page, page.getByRole('combobox', { name: 'Crew size' }));
+    await page.keyboard.press('Home');
+    await operate(page, 'Create room');
+    await expect(heading(page, 'Crew lobby')).toBeFocused();
+    // Admission can reveal the lobby before the delayed seat snapshot.
+    await expect(button(page, /^Engineer /)).toBeEnabled();
+    await operate(page, /^Engineer /);
+    await expect(button(page, 'Ready')).toBeEnabled();
+    await operate(page, 'Ready');
+    await expect(button(page, 'Start round')).toBeEnabled();
+    await operate(page, 'Start round');
+    await expect(heading(page, 'Reactor dashboard')).toBeFocused();
+
+    const status = page.locator('.connection-status[role="status"][aria-atomic="true"]');
+    expect(relay.forwarded.upstream).toBeGreaterThan(0);
+    expect(relay.forwarded.downstream).toBeGreaterThan(0);
+    relay.interrupt();
     await expect(status).toContainText('Disconnected. Reconnecting automatically');
     await expect(status).toContainText('Room actions resume after synchronization.');
     await visibleFocus(button(page, 'Stop reconnecting and return to room entry'));
     await expect(region(page, 'Stale reactor telemetry')).toContainText('Last received readings.');
     await expect(region(page, 'Reactor controls')).toHaveCount(0);
     await expect(button(page, 'Join room')).toHaveCount(0);
+    relay.resume();
+    const resumedAt = performance.now();
+    await expect(status).toContainText('Connection restored', { timeout: 12_000 });
+    await visibleFocus(button(page, 'Cool reactor'));
+    await expect(button(page, 'Cool reactor')).toBeEnabled();
+    await expect(region(page, 'Reactor telemetry')).toBeVisible();
+    console.log(`Browser recovery with 60 ms each way: ${Math.round(performance.now() - resumedAt)} ms to usable controls`);
   } finally {
-    await page.context().setOffline(false);
+    await relay.close();
   }
-  await expect(status).toContainText('Connection restored', { timeout: 12_000 });
-  await visibleFocus(button(page, 'Cool reactor'));
-  await expect(button(page, 'Cool reactor')).toBeEnabled();
-  await expect(region(page, 'Reactor telemetry')).toBeVisible();
 });

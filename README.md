@@ -8,6 +8,8 @@ The public game is hosted on Render. See the [public release report](docs/public
 
 ## How to play
 
+Play with **2–4 human players**, each in a separate browser session, or start with one human player and fill the remaining seats with bots.
+
 1. **Host a room.** Choose **Crew size** (2, 3, or 4) and select **Create room**.
 2. **Invite your crew.** Select **Copy invite link** and share it or the six-character room code. Each guest opens the link in a separate browser, browser profile, or device and selects **Join room**. To join by code, open the same game address, enter the code under **Join room**, and submit.
 3. **Choose specialties.** Each human selects a different available specialty and presses **Ready**. Changing specialty clears readiness. Check the lobby roster before launch.

@@ -139,8 +139,10 @@ for (const viewport of [{ width: 1280, height: 720 }, { width: 360, height: 740 
 
         const invite = await host.getByRole('textbox', { name: 'Invite link' }).inputValue();
         await guest.goto(invite);
+        const join = button(guest, 'Join room');
+        await expect(join).toBeVisible();
         await guest.keyboard.press('Tab');
-        await visibleFocus(button(guest, 'Join room'));
+        await visibleFocus(join);
         await guest.keyboard.press('Enter');
         await expect(heading(guest, 'Crew lobby')).toBeFocused();
         await expect(button(host, /^Engineer /)).toHaveAccessibleName('Engineer Cooling lowers reactor temperature by 12. Available');

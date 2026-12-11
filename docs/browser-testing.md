@@ -87,6 +87,8 @@ Visual inspection of the 360-pixel failure screenshots confirmed the focus diffe
 
 On Windows, Chrome 158.0.8127.108 with Node 24.23.0 passed both keyboard journeys, automatic recovery and expired-session keyboard exit in 2.5 minutes. All eight scans reported zero detectable violations. The focus visibility, input contrast, reduced-motion and reflow assertions passed at both viewports.
 
+During the compatibility work, both existing keyboard journeys reproduced an invite-page timing race in installed Chrome on Windows. The guest now waits for the Join room button to render before sending its first Tab. Both journeys passed on rerun in 1.8 minutes, including the first-Tab and visible-focus assertions.
+
 ### Manual assessment record
 
 Record browser and assistive technology versions, viewport, steps and actual observations when doing these checks. Automated DOM, CSS and axe results cover mechanically detectable regressions. Spoken output, perceived motion and ease of navigation require manual assessment.

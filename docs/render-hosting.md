@@ -11,6 +11,8 @@ The [Blueprint](../render.yaml) specifies one Free instance with automatic appli
 3. Before clicking **Deploy Blueprint**, confirm the preview lists one Node Web Service on the **Free** plan. Keep autoscaling disabled and the instance count at one. Use the root directory, the commands and health check from the Blueprint, and Render's injected `PORT`. Leave `VITE_COLYSEUS_ENDPOINT` unset so the compiled client uses its own origin.
 4. Follow the build and deploy logs. Confirm Node 24, successful build, and the server listening on `0.0.0.0` at the assigned port. Copy the public HTTPS service URL from the Dashboard. Future application releases can use the service's **Manual Deploy** control. Schedule them outside playtests. [Blueprint setup](https://render.com/docs/infrastructure-as-code) · [Deploy controls](https://render.com/docs/deploys)
 
+For release baselines, rollback authorization, and incident verification, see the [deployment recovery runbook](deployment-recovery.md).
+
 ## Live verification
 
 1. Open the public HTTPS URL and verify `/health` returns HTTP 200 and `{"status":"ok"}`. Allow the service to wake if the browser shows a loading page.

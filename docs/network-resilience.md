@@ -26,6 +26,8 @@ Tests pause the simulation clock and advance logical ticks explicitly where need
 
 ## Recovery, cooperation and replay
 
+These scenarios keep the same server process alive. For room loss after a process replacement and the release recovery procedure, see [deployment recovery](deployment-recovery.md#room-loss-and-shutdown).
+
 With 60 ms per direction, the SDK test drops the guest's existing TCP connection and blocks replacement connections while the host observes the held seat and opens a coordinated repair. The outage lasted 313 ms. After the relay resumed, the recovered guest synchronized in 267 ms with its original seat, player, role and round. The server rejected the guest's stale connection generation and accepted repair confirmation with the current generation after one logical tick. The test checks that retries of accepted cooling and routing yield the recorded acknowledgements without another mutation, including a retry after recovery.
 
 The production scheduler advances the round to a terminal result which both clients compare with the authoritative summary. The host replays with the same invite, launches a fresh round and receives synchronized state. A previous-round request receives `wrong-round` and leaves the new round unchanged. No production defects were reproduced. Changes are confined to the test harness and coverage.

@@ -14,7 +14,8 @@
     "start": "node dist/server/src/index.js --serve-client",
     "smoke:deployment": "node server/src/deployment-smoke.ts",
     "test": "vitest run",
-    "test:browser": "playwright test",
+    "test:browser": "playwright test --project=desktop",
+    "test:browser:compatibility": "playwright test --project=compatibility-*",
     "lint": "eslint . --max-warnings 0",
     "typecheck": "tsc --noEmit",
     "check": "npm run lint && npm run typecheck && npm test"

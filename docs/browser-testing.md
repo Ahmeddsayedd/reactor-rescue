@@ -20,6 +20,39 @@ npm run test:browser
 
 Filter to one journey with `npm run test:browser -- --grep "invited guest"`. Playwright starts and stops the compiled production server on an ephemeral loopback port and creates isolated browser contexts. Round timers, bot cadence, cooldowns and seat expiry run at their normal rates. The cooperative crew reads the visible clock and telemetry and uses the same resource thresholds as the [round-pressure scenarios](round-pressure-playtests.md).
 
+## Cross-browser compatibility
+
+The focused matrix runs one worker and two independent browser processes per pairing. It uses the same production build, selectors and gameplay helpers as the desktop suite. CI retains the full existing Chromium journeys and runs the focused matrix once per pairing.
+
+| Desktop host (1280 × 720) | Guest (360 × 740) |
+| --- | --- |
+| Chromium | Firefox narrow viewport |
+| Firefox | WebKit mobile and touch emulation |
+| WebKit | Chromium mobile and touch emulation |
+
+After building, reuse Chrome or Edge on Windows by keeping `REACTOR_BROWSER_CHANNEL` set and installing only the two additional engines.
+
+```powershell
+npx playwright install firefox webkit
+npm run test:browser:compatibility
+```
+
+On Linux, use the bundled engines. The regular Chromium headless shell is shared with the desktop suite.
+
+```sh
+npx playwright install --with-deps --only-shell chromium
+npx playwright install --with-deps firefox webkit
+npm run test:browser:compatibility
+```
+
+For a single pairing, run `npx playwright test --project=compatibility-webkit` (or use `compatibility-chromium` or `compatibility-firefox`). Both engines in the row must be installed. The test logs both runtime versions. Each pair creates a room, uses its invite code, and checks lobby roles and readiness in both engines. The host launches and cools with the keyboard. The guest requests repair, reloads into the same active seat, and routes power, with touch activation in the emulated mobile rows. Both clients see the repair feedback and telemetry, agree on the defeat and final score, and return to the same lobby for replay. The guest checks reduced-motion styles and runs a lobby axe scan. The active dashboard fits both viewport widths.
+
+On December 11, 2026, the Windows loopback run passed all three pairings in 3.4 minutes on Node 24.23.0 and Playwright 1.66.0. It used installed Google Chrome 158.0.8127.108, Playwright Firefox 162.0 (revision 1586), and Playwright WebKit 27.2 (revision 2405). All three guest lobby scans reported zero detectable violations. The compatibility assertions account for comma-separated CSS transition durations, and the cooled round has its own bounded wait for the natural meltdown. The tested paths required no application changes.
+
+At 21:35 UTC on the same day, the Windows Chrome host (1280 × 720) created one lobby on the public Render preview. The WebKit guest (360 × 740 with touch emulation) tapped the join control from the invite URL. Health returned HTTP 200, both clients connected over same-origin WSS and saw the two-player roster. Both clients requested to leave and their browser contexts closed. This hosted check covered loading and mobile invite admission. [Public preview and revision evidence](render-hosting.md#observed-public-run)
+
+The full matrix tests a production build on loopback. Viewport and touch emulation cover responsive layout and browser input handling. Physical phones, mobile OS integration, and screen readers require separate verification. Playwright WebKit and Firefox are Playwright builds. Safari and retail Firefox were outside this run. Hosted round controls and reconnect on the current game build are part of the public release playtest. [Playwright browser builds](https://playwright.dev/docs/browsers) · [Device emulation](https://playwright.dev/docs/emulation) · [Issue #102](https://github.com/Ahmeddsayedd/reactor-rescue/issues/102)
+
 ## Scenarios
 
 | Journey | Assertions |
@@ -53,6 +86,8 @@ A guest who restored a session was still receiving recovery-specific focus routi
 Visual inspection of the 360-pixel failure screenshots confirmed the focus difference. The host saw a visible outline on the lobby heading, while the guest's outline was on the Technician card below the room information.
 
 On Windows, Chrome 158.0.8127.108 with Node 24.23.0 passed both keyboard journeys, automatic recovery and expired-session keyboard exit in 2.5 minutes. All eight scans reported zero detectable violations. The focus visibility, input contrast, reduced-motion and reflow assertions passed at both viewports.
+
+During the compatibility work, both existing keyboard journeys reproduced an invite-page timing race in installed Chrome on Windows. The guest now waits for the Join room button to render before sending its first Tab. Both journeys passed on rerun in 1.8 minutes, including the first-Tab and visible-focus assertions.
 
 ### Manual assessment record
 

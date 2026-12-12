@@ -6,6 +6,8 @@ Reactor Rescue is a cooperative real-time browser game for SDM 2026. A crew of *
 
 The public game is hosted on Render. See the [public release report](docs/public-release.md) for the deployed revision and verification results.
 
+The [final submission evidence](docs/final-submission.md) collects the delivery audit, grading result and instructor handoff checklist.
+
 ## How to play
 
 Play with **2–4 human players**, each in a separate browser session, or start with one human player and fill the remaining seats with bots.
